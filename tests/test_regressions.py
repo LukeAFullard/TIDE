@@ -371,7 +371,8 @@ def test_monitoring_state_from_0_3_explains_how_to_continue(tmp_path):
     only the default had changed, and the message did not say so."""
     rng = np.random.default_rng(30)
     hist = pd.concat([make_year(rng, 2000 + i) for i in range(20)], ignore_index=True)
-    old_fit = fit_historical(hist, "date", "value", TideConfig(n_bootstrap=2000, pool_window_radius=1))
+    old_fit = fit_historical(hist, "date", "value", TideConfig(
+        n_bootstrap=2000, pool_window_radius=1, level_weighting="equal"))
     series = MonitoringSeries(old_fit, alpha_total=0.05, n_years_horizon=5)
     series.check(make_year(rng, 2020), rng=1)
     state = series.to_dict()
@@ -380,7 +381,7 @@ def test_monitoring_state_from_0_3_explains_how_to_continue(tmp_path):
     path = tmp_path / "state.json"
     path.write_text(__import__("json").dumps(state))
     new_fit = fit_historical(hist, "date", "value", TideConfig(n_bootstrap=2000))
-    with pytest.raises(ValueError, match=r"refit with TideConfig\(\.\.\., pool_window_radius=1\)"):
+    with pytest.raises(ValueError, match=r'TideConfig\(\.\.\., pool_window_radius=1, level_weighting="equal"\)'):
         MonitoringSeries.load(new_fit, str(path))
     assert len(MonitoringSeries.load(old_fit, str(path)).checks) == 1
 
@@ -499,6 +500,150 @@ def test_denser_treatment_sampling_than_history_warns():
         warnings.simplefilter("always")
         test_treatment(fit, make_year(rng, 2013), rng=1)
     assert any("more than twice the usual number" in str(x.message) for x in w)
+
+
+# ---------------------------------------------------------------------------
+# Invalid numbers and the fingerprint (0.4.1)
+# ---------------------------------------------------------------------------
+
+def _monthly(matrix, first_year=2000):
+    """One value per month from a (years, 12) array; NaN = not sampled."""
+    rows = [(pd.Timestamp(first_year + i, m + 1, 15), v)
+            for i, row in enumerate(matrix) for m, v in enumerate(row)]
+    return pd.DataFrame(rows, columns=["date", "value"]).dropna()
+
+
+@pytest.mark.parametrize("bad", [np.inf, -np.inf])
+def test_infinite_values_raise(bad):
+    """One infinite value in the history made the null NaN, and an ordinary
+    year was then reported at the smallest possible p-value."""
+    rng = np.random.default_rng(40)
+    hist, year = 10 + rng.normal(size=(15, 12)), 10 + rng.normal(size=(1, 12))
+    fit = fit_historical(_monthly(hist), "date", "value", TideConfig(n_bootstrap=200))
+    hist[3, 2] = bad
+    with pytest.raises(ValueError, match="infinite"):
+        fit_historical(_monthly(hist), "date", "value", TideConfig(n_bootstrap=200))
+    year[0, 2] = bad
+    with pytest.raises(ValueError, match="infinite"):
+        test_treatment(fit, _monthly(year, 2015), rng=1)
+
+
+def test_year_left_without_bins_is_dropped():
+    """A year whose only month was dropped from the fit stayed in with an
+    undefined annual level: the null was NaN and p the smallest possible."""
+    rng = np.random.default_rng(41)
+    hist, year = 10 + rng.normal(size=(15, 12)), 10 + rng.normal(size=(1, 12))
+    hist[:, 1] = np.nan
+    hist[3] = np.nan
+    hist[3:5, 1] = 5.0                      # February: 2 years only, all that 2003 has
+    config = TideConfig(n_bootstrap=200, max_missing_frac=0.95)
+    fit = fit_historical(_monthly(hist), "date", "value", config)
+    assert 2003 not in fit.years_used
+    assert (2003, "no data in the remaining bins") in fit.years_dropped
+    p = test_treatment(fit, _monthly(year, 2015), rng=1).p_value
+    reference = _monthly(hist)
+    reference = reference[reference["date"].dt.year != 2003]
+    same = fit_historical(reference, "date", "value", config)
+    assert p == test_treatment(same, _monthly(year, 2015), rng=1).p_value
+
+
+def test_an_undefined_null_is_never_a_small_p_value():
+    fit, rng = make_fit(seed=42, n_years=12, n_bootstrap=200)
+    fit.level_sd = float("nan")
+    with pytest.raises(ValueError, match="could not be computed"):
+        test_treatment(fit, make_year(rng, next_year(fit)), rng=1)
+
+
+def _fits_differing_in_one_extreme():
+    rng = np.random.default_rng(43)
+    hist = 10 + rng.normal(size=(20, 12))
+    changed = hist.copy()
+    changed[np.argmax(hist[:, 4]), 4] += 30       # moves neither median nor MAD
+    config = TideConfig(detrend_mode="none")
+    return [fit_historical(_monthly(h), "date", "value", config) for h in (hist, changed)]
+
+
+def test_fingerprint_sees_every_historical_value():
+    """The fingerprint hashed only medians and MADs, so making an extreme
+    value more extreme left it unchanged although the null changed."""
+    a, b = _fits_differing_in_one_extreme()
+    assert np.array_equal(a.median_curve, b.median_curve) and np.array_equal(a.mad, b.mad)
+    assert a.level_sd != b.level_sd
+    assert a.fingerprint() != b.fingerprint()
+    assert a.fingerprint() == _fits_differing_in_one_extreme()[0].fingerprint()
+
+
+def test_monitoring_state_from_0_4_0_still_loads():
+    """0.4.0 saved the older fingerprint. Nothing about the test changed, so
+    that state must load (with a warning) and be upgraded when saved."""
+    fit, changed = _fits_differing_in_one_extreme()
+    state = MonitoringSeries(fit, n_years_horizon=5).to_dict()
+    old = {**state, "tide_lite_version": "0.4.0",
+           "fit_fingerprint": fit._fingerprint_before_0_4_1()}
+    with pytest.warns(UserWarning, match="saved by tide_lite 0.4.0 or earlier"):
+        series = MonitoringSeries.from_dict(fit, old)
+    assert series.to_dict()["fit_fingerprint"] == fit.fingerprint()
+    with pytest.raises(ValueError, match="different historical fit"):
+        MonitoringSeries.from_dict(changed, state)
+    # The older fingerprint is only accepted from versions that wrote it.
+    with pytest.raises(ValueError, match="different historical fit"):
+        MonitoringSeries.from_dict(fit, {**old, "tide_lite_version": "0.4.1"})
+
+
+# ---------------------------------------------------------------------------
+# Precision-weighted annual level (0.5.0)
+# ---------------------------------------------------------------------------
+
+def test_split_by_precision_matches_the_formula():
+    """Weighted mean and studentised remainder, checked by hand and against
+    simulated independent bins; missing bins must carry no weight."""
+    spread = np.array([1.0, 2.0, 4.0])
+    levels, within = E._split_by_precision(np.array([[1.0, 2.0, np.nan]]), spread[None])
+    assert np.isclose(levels[0], (1.0 + 2.0 / 4) / (1 + 1 / 4))        # = 1.2
+    # Two bins, weights 0.8 and 0.2: Var factors 1-1.6+0.8 = 0.2 -> held at 0.25, and
+    # 1-0.4+0.8/4 = 0.8.
+    assert np.allclose(within[0, :2], [-0.2 / np.sqrt(0.25), 0.8 / 2 / np.sqrt(0.8)])
+    assert np.isnan(within[0, 2])
+    spread = np.geomspace(0.3, 3, 12)
+    dev = np.random.default_rng(0).normal(size=(40000, 12)) * spread
+    _, within = E._split_by_precision(dev, np.broadcast_to(spread, dev.shape))
+    assert np.allclose(within.std(axis=0), 1.0, atol=0.02)
+
+
+def test_quiet_months_are_not_swamped_by_variable_ones():
+    """With a plain mean, the noise of the most variable months set the annual
+    level and was added to every month: a clear change in a quiet month was
+    missed and normal years were almost never flagged."""
+    sd = np.exp(np.log(10) / 2 * np.cos(2 * np.pi * np.arange(12) / 12))      # July quietest
+    flagged = {"equal": 0, "precision": 0}
+    for seed in range(40):
+        rng = np.random.default_rng(seed)
+        hist = _monthly(10 + rng.normal(size=(20, 12)) * sd)
+        year = 10 + rng.normal(size=(1, 12)) * sd
+        year[0, 6] += 4.5 * sd[6]
+        for how in flagged:
+            fit = fit_historical(hist, "date", "value",
+                                 TideConfig(n_bootstrap=500, level_weighting=how))
+            result = test_treatment(fit, _monthly(year, 2020), rng=1)
+            flagged[how] += bool(bin_significant(result)[6])
+    assert flagged["precision"] >= flagged["equal"] + 12, flagged
+
+
+def test_equal_weighting_reproduces_0_4_1():
+    """Monitoring committed to before 0.5.0 must be able to finish unchanged:
+    same p-value and same fingerprint, both recorded with 0.4.1."""
+    rng = np.random.default_rng(44)
+    hist = _monthly(10 + rng.normal(size=(15, 12)))
+    year = _monthly(11 + rng.normal(size=(1, 12)), 2015)
+    fit = fit_historical(hist, "date", "value", TideConfig(level_weighting="equal"))
+    assert fit.fingerprint() == "bf7a88b0c491258a"
+    assert np.isclose(test_treatment(fit, year, rng=1).p_value, 0.06746626686656672)
+    state = {**MonitoringSeries(fit, n_years_horizon=5).to_dict(), "tide_lite_version": "0.4.1"}
+    assert MonitoringSeries.from_dict(fit, state).remaining == 5
+    new = fit_historical(hist, "date", "value", TideConfig())
+    assert new.fingerprint() != fit.fingerprint()
+    with pytest.raises(ValueError, match=r'refit with TideConfig\(\.\.\., level_weighting="equal"\)'):
+        MonitoringSeries.from_dict(new, state)
 
 
 if __name__ == "__main__":

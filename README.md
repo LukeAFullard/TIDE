@@ -12,7 +12,8 @@ the site's own history, allowing for:
 - **a steady long-term trend**, if the record has one;
 - **ordinary year-to-year variation**, such as wet and dry years;
 
-and it does not assume the data follow a bell curve.
+and it does not assume the data follow a bell curve (but strong skew has a
+cost with the default settings; see below).
 
 ```python
 from tide_lite import fit_historical, test_treatment, summarize, plot_envelope
@@ -49,7 +50,7 @@ cautions apply to every result:
 | Was this one period unusual? | `test_treatment` |
 | Which of several separate years were unusual? (corrected for testing several) | `sequential_test` |
 | After a known event, is its effect still visible, year by year? | `cumulative_test` + `first_recovery` |
-| Each new year as it arrives, with a fixed false-alarm budget over many years | `MonitoringSeries` (needs 20+ years of history) |
+| Each new year as it arrives, with an approximate false-alarm budget over many years | `MonitoringSeries` (needs 20+ years of history) |
 
 Also: which months (`bin_significant`), a sustained multi-month departure
 (`run_lengths=[3]`), one-sided questions such as "higher than normal?"
@@ -59,18 +60,32 @@ stability under other reasonable settings (`sensitivity_grid`).
 ## How much can you trust it?
 
 Measured by simulation (`tests/calibration_study.py`): with 5–40 years of
-history, the test flagged **2.6%–6.6% of genuinely normal years at a
-stated 5%**. That covers whole-year shifts, trends, skewed data, monthly
-grab samples, part years and averages of several years. Details,
-assumptions and limitations are in `METHODS.md`, which also sets out what
-a reviewer or court is likely to ask about a result (section 7).
+history, the test flagged **2.4%–6.7% of genuinely normal years at a
+stated 5%**. That covers whole-year shifts, trends, monthly grab samples,
+part years and averages of several years. Months that differ 5–10 times in
+variability gave 3.0%–5.6% (`tests/stress_study.py`).
+
+Real records can be less tidy. The main cautions, from the same stress study:
+
+- **Strongly skewed data** analysed without logs: up to 9% flagged at a
+  stated 5% (12% with only 5 years of history). Use `detrend_mode="log_additive"` for skewed positive data
+  (about 4%).
+- **Coarsely rounded data** (steps of half a month's normal spread or
+  more): 7–12% flagged with 10–20 years.
+- **One extreme value in a history of about 20 years or fewer** can hide a
+  real change. Check the history for errors first.
+- **A modest shift of the whole year** is not what the test is best at; it
+  looks for the most unusual month.
+
+Details, assumptions and limitations are in `METHODS.md`, which also sets
+out what a reviewer or court is likely to ask about a result (section 7).
 
 ## Install and check
 
 ```
 pip install -e .                  # numpy, pandas, scipy, matplotlib
 python examples/run_example.py    # tutorial on synthetic data; writes example plots
-python -m pytest tests/ -q        # 62 checks, about 30 seconds
+python -m pytest tests/ -q        # 72 checks, about 30 seconds
 ```
 
 ## Documents
@@ -98,4 +113,5 @@ tests/
   test_regressions.py    one test per implementation defect found in audits
   test_monitoring.py     MonitoringSeries
   calibration_study.py   the simulation study behind METHODS.md section 4
+  stress_study.py        the same for less tidy data (skew, rounding, outliers)
 ```

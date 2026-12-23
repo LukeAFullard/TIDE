@@ -31,8 +31,10 @@ plain-language version; keep the two in step):
     compared with all of them, so these departures carry the same
     estimation noise a genuinely new year does.
  7. Each historical year's departures are split into an annual level (their
-    mean across bins, in data units: "was this a high year overall?") and
-    a within-year pattern (the rest, divided by the leave-one-out spread).
+    mean across bins, each weighted by 1/spread^2, in data units: "was this
+    a high year overall?") and a within-year pattern (the rest, divided by
+    the spread and corrected for the share each bin had in the level). The
+    spreads are the leave-one-out ones of step 6 throughout.
  8. Null distribution. Each synthetic normal year = a within-year pattern
     stitched together from blocks of consecutive bins taken from historical
     years (a block always comes from exactly the same bins of the year, so
@@ -67,6 +69,15 @@ simulation study is in tests/calibration_study.py):
   (it widens for small N and for extrapolating a trend). This is the one
   distributional assumption in the method, and it applies only to the
   single annual-level number per year.
+- Precision weights for the annual level (step 7). A plain mean over bins is
+  mostly the noise of the most variable months. Added to every bin and
+  divided by a quiet month's small spread, that noise swamped the quiet
+  months: with spreads differing 5-10x, normal years were flagged 0.2-2% of
+  the time at a nominal 5% and real changes in quiet months were missed.
+  1/spread^2 is the textbook weighting (inverse variance). Subtracting a
+  weighted mean shrinks each bin's remainder by its own weight, so the
+  remainder is divided by the matching factor (a studentised residual);
+  without that, false alarms rose to 6-7%.
 - Sub-year blocks (step 8). Resampling whole years gives only N possible
   synthetic years, so the smallest attainable p-value would be 1/(N+1)
   (0.09 for N=10). Blocks of consecutive bins keep the within-year
@@ -78,8 +89,10 @@ simulation study is in tests/calibration_study.py):
 - Max statistic + single-step max-T (steps 10-11). One number for the whole
   period, with no multiple-comparisons inflation across bins, and it makes
   the per-bin flags and the plot agree with the p-value by construction.
-- Median/MAD (step 5). Robust to skew and outliers typical of concentration
-  data; the 1.4826 factor only puts MAD on a standard-deviation scale.
+- Median/MAD (step 5). One odd year barely moves a bin's own level or
+  spread; the 1.4826 factor only puts MAD on a standard-deviation scale. The
+  test as a whole is less robust, because an extreme month also enters the
+  synthetic years of step 8: see METHODS.md section 5.
 
 Components and references: Mann (1945), Kendall (1975), Sen (1968) for the
 trend; Kunsch (1989) and Politis & Romano (1992) for block bootstrap, with
@@ -246,6 +259,7 @@ def _resolve_rng(rng) -> np.random.Generator:
 
 _VALID_DETREND_MODES = {"additive", "log_additive", "none"}
 _VALID_AGG = {"median", "mean"}
+_VALID_LEVEL_WEIGHTINGS = {"precision", "equal"}
 _VALID_MODES = {"prediction", "confidence"}
 _VALID_ALTERNATIVES = {"two-sided", "greater", "less"}
 
@@ -273,6 +287,10 @@ class TideConfig:
                                      # with 1, the first and last bins of the
                                      # year were under-represented in the null
                                      # (0.6x) and false alarms rose
+    level_weighting: str = "precision"  # how a year's level is averaged over bins:
+                                     # "precision": each bin weighted by 1/spread^2;
+                                     # "equal": plain mean, the method before 0.5.0
+                                     # (only to continue or reproduce older work)
 
     def __post_init__(self):
         """Reject misspelled or impossible settings loudly rather than
@@ -284,6 +302,11 @@ class TideConfig:
             )
         if self.agg not in _VALID_AGG:
             raise ValueError(f"agg must be one of {sorted(_VALID_AGG)}, got {self.agg!r}.")
+        if self.level_weighting not in _VALID_LEVEL_WEIGHTINGS:
+            raise ValueError(
+                f"level_weighting must be one of {sorted(_VALID_LEVEL_WEIGHTINGS)}, "
+                f"got {self.level_weighting!r}."
+            )
         if self.bin_days != "month":
             if isinstance(self.bin_days, bool) or not isinstance(self.bin_days, (int, np.integer)):
                 raise ValueError(f"bin_days must be 'month' or an integer, got {self.bin_days!r}.")
@@ -319,10 +342,11 @@ class TideFit:
     residual_matrix: np.ndarray      # (years, bins) detrended value - median_curve
     historical_matrix: np.ndarray    # (years, bins) detrended values, working units
     loo_scores: np.ndarray           # (years, bins) leave-one-year-out scores (step 6)
-    annual_levels: np.ndarray        # (years,) each year's mean leave-one-out
-                                     # departure, working units (step 7)
+    annual_levels: np.ndarray        # (years,) each year's (weighted) mean leave-
+                                     # one-out departure, working units (step 7)
     within_year: np.ndarray          # (years, bins) the rest of each year's departure,
-                                     # divided by its leave-one-out spread
+                                     # divided by its leave-one-out spread (and
+                                     # corrected for the bin's weight in the level)
     level_mean: float                # Student-t prediction for the annual level:
     level_sd: float                  #   mean, SD and degrees of freedom of the
     level_df: int                    #   historical annual levels (working units)
@@ -355,11 +379,29 @@ class TideFit:
         return int(calendar_year) - self.first_year
 
     def fingerprint(self) -> str:
-        """Short hash of the settings, years and fitted baseline. Two fits
-        with the same fingerprint give the same null for the same seed.
-        Record it with a result; MonitoringSeries checks it on reload."""
+        """Short hash of the settings and of every binned historical value the
+        fit used. Two fits with the same fingerprint give the same result for
+        the same tested period and seed. Record it with a result;
+        MonitoringSeries checks it on reload."""
+        def rounded(a):
+            return (np.round(a, 9) + 0.0).tolist()      # + 0.0 turns -0.0 into 0.0
         payload = {
-            "config": {k: str(v) for k, v in asdict(self.config).items()},
+            "summary": self._fingerprint_before_0_4_1(),
+            "values": rounded(self.historical_matrix),
+            "trend_applied": bool(self.trend["applied"]),
+            "typical_counts": rounded(self.typical_counts),
+        }
+        return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:16]
+
+    def _fingerprint_before_0_4_1(self) -> str:
+        """The fingerprint 0.4.0 and earlier saved. It covers only each bin's
+        median and spread, so a changed value that moves neither goes unseen
+        although it changes the null. Kept to recognise saved monitoring state."""
+        payload = {
+            # level_weighting="equal" is the method before the setting existed, so
+            # it is left out: such a fit keeps the fingerprint it had then.
+            "config": {k: str(v) for k, v in asdict(self.config).items()
+                       if (k, v) != ("level_weighting", "equal")},
             "years": [int(y) for y in self.years_used],
             "bins": [int(b) for b in self.bins],
             "median": np.round(self.median_curve, 9).tolist(),
@@ -433,6 +475,13 @@ def _bin_and_pivot(df, date_col, value_col, bin_days, agg, with_counts=False):
             f"detection limit, or half of it). Dropping them silently would bias "
             f"the record upwards."
         )
+    infinite = np.isinf(vals.to_numpy(dtype="float64", na_value=np.nan))
+    if infinite.any():
+        raise ValueError(
+            f"{int(infinite.sum())} value(s) in {value_col!r} are infinite (often a "
+            f"division by zero earlier in the data's preparation). Correct or remove "
+            f"them first: one infinite value makes the whole comparison meaningless."
+        )
     d[value_col] = vals
     dates = pd.to_datetime(d[date_col])
     if bin_days == "month":
@@ -488,6 +537,27 @@ def _spread(dev: np.ndarray, fallback: "np.ndarray | None" = None) -> tuple[np.n
     return s, zero
 
 
+def _split_by_precision(dev: np.ndarray, spread: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Step 7: split each year's departures (years, bins) into an annual level,
+    the mean over the bins it has weighted by 1/spread^2, and the within-year
+    remainder in units of `spread`. Both inputs are leave-one-year-out: with
+    the full spread, an unusual month would inflate its own spread and so weigh
+    itself down, and short records flagged too often.
+
+    Subtracting a mean that a bin helped form shrinks that bin's remainder. For
+    bins with independent noise and normalised weights w,
+        Var(dev_b - level) / spread_b^2 = 1 - 2 w_b + sum(w^2 spread^2) / spread_b^2
+    and the remainder is divided by its square root. The factor is held at 0.25
+    or more, so a bin that dominates the level is at most doubled."""
+    have = ~np.isnan(dev)
+    w = np.where(have, 1.0 / spread ** 2, 0.0)
+    w = w / w.sum(axis=1, keepdims=True)
+    levels = np.sum(w * np.where(have, dev, 0.0), axis=1)
+    shrink = 1 - 2 * w + np.sum((w * spread) ** 2, axis=1, keepdims=True) / spread ** 2
+    within = (dev - levels[:, None]) / spread / np.sqrt(np.clip(shrink, 0.25, 1.0))
+    return levels, within
+
+
 # ---------------------------------------------------------------------------
 # fit_historical
 # ---------------------------------------------------------------------------
@@ -540,6 +610,12 @@ def fit_historical(df: pd.DataFrame, date_col: str, value_col: str,
     pivot = pivot.drop(columns=thin)
     if pivot.shape[1] == 0:
         raise ValueError("No bin has at least 3 years of historical data.")
+    # A year can be left with nothing when its only bins were just dropped. It
+    # has no annual level, and one undefined level makes the whole null undefined.
+    # (Every remaining bin still has >= 3 years, so at least 3 years remain.)
+    empty = pivot.isna().all(axis=1)
+    years_dropped += [(int(y), "no data in the remaining bins") for y in pivot.index[empty]]
+    pivot = pivot.loc[~empty]
     if bins_dropped:
         warnings.warn(
             f"Bins left out of the analysis (too little historical data): "
@@ -604,8 +680,11 @@ def fit_historical(df: pd.DataFrame, date_col: str, value_col: str,
     # Step 7: annual level (in working units, because a wet year shifts every
     # month by a similar AMOUNT, which is a larger score in a month with a
     # small spread) + within-year pattern (scored against the spread).
-    annual_levels = np.nanmean(loo_dev, axis=1)
-    within_year = (loo_dev - annual_levels[:, None]) / loo_spread
+    if config.level_weighting == "equal":
+        annual_levels = np.nanmean(loo_dev, axis=1)
+        within_year = (loo_dev - annual_levels[:, None]) / loo_spread
+    else:
+        annual_levels, within_year = _split_by_precision(loo_dev, loo_spread)
     ddof = 2 if applied else 1          # a fitted slope costs one more degree of freedom
     level_df = N - ddof
     level_sd = float(np.std(annual_levels, ddof=ddof))
@@ -870,8 +949,8 @@ def test_treatment(fit: TideFit, treatment_df: pd.DataFrame,
                 f"The historical trend is projected {reach:.0f} years beyond the historical "
                 f"record. A trend estimated from the record becomes less reliable the further "
                 f"it is projected: in simulation, when the removed trend was not real, the "
-                f"false-alarm rate at a nominal 5% was about 8% one year beyond the record, "
-                f"11-16% five years beyond and 16-29% ten years beyond. Check the result with "
+                f"false-alarm rate at a nominal 5% was 4-14% one year beyond the record, "
+                f"4-23% five years beyond and 4-31% ten years beyond. Check the result with "
                 f"detrend_mode='none' (sensitivity_grid) and report both.",
                 UserWarning, stacklevel=2,
             )
@@ -914,6 +993,13 @@ def test_treatment(fit: TideFit, treatment_df: pd.DataFrame,
     B = config.n_bootstrap
     T = float(np.nanmax(obs_s))
     null_max = np.nanmax(null_s, axis=1)
+    if not (np.isfinite(T) and np.isfinite(null_max).all()):
+        # A NaN never counts as ">= T", so it would silently give the smallest
+        # possible p-value: a confident YES out of a failed calculation.
+        raise ValueError(
+            "The test could not be computed: some scores are not finite numbers. "
+            "Check the data for extreme or invalid values."
+        )
     p_value = (np.sum(null_max >= T) + 1) / (B + 1)
     with np.errstate(invalid="ignore"):
         bin_p_adjusted = (np.sum(null_max[:, None] >= obs_s[None, :], axis=0) + 1) / (B + 1)
