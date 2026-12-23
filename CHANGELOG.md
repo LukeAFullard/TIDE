@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.7.1
+
+**Results are unchanged**: the same p-values and fingerprints as 0.7.0.
+
+- **The warning about extreme historical values is stricter.** Tried on real
+  river records, it came up for 47–82% of them, too many to be of use. A
+  value must now also stand clearly apart from the record's own extremes.
+  With `log_additive`, 10–13% of records get a warning (53–73% before), and
+  72–78% of planted unit errors (×1000) are still named. Smaller errors are
+  named less often than before (METHODS.md section 4).
+- **New evidence from real data**: false-alarm rates, power and the warning
+  on 4,510 river records (METHODS.md section 4, `tests/lawa_study.py`).
+
 ## 0.7.0
 
 **Existing results are unchanged**: the same p-values and fingerprints as

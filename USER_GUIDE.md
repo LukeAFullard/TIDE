@@ -84,10 +84,12 @@ evidence either way.
 
 **Outliers and infinite values.** The fit warns about historical values far
 outside the rest and names them (`fit.extreme_values`). Check each against
-the original record. With about 20 years or fewer, one extreme value can widen the normal range
-of every month and hide a real change (`METHODS.md` section 4). Remove a value only for a
-documented reason, not because it is inconvenient. Infinite values are
-refused with an error.
+the original record. No warning does not mean no errors: smaller ones, and a
+record that is wrong throughout (e.g. −999 for "no data" in every row), are
+not named. With about 20 years or fewer, one extreme value can widen the
+normal range of every month and hide a real change (`METHODS.md` section 4).
+Remove a value only for a documented reason, not because it is inconvenient.
+Infinite values are refused with an error.
 
 **Rounding.** If values are recorded in steps of about half a month's
 normal spread or more, expect 7–12% false alarms at a stated 5% (10–20 years of history). Use the
@@ -382,7 +384,7 @@ flagged, and the months flagged are exactly those outside the band in
 | `Bins left out of the analysis` | Some months have too little history and are not tested. |
 | `Only N historical years` | Valid, but only large changes are detectable. |
 | `In bins [...] at least half the historical values are identical` | Usually non-detects. Results in those months are approximate. |
-| `N historical value(s) lie far outside the rest` | Check the named values against the original record. Correct errors; keep genuine values. If many are listed and the data are positive and skewed, `log_additive` may suit them better. |
+| `N historical value(s) lie far outside the rest` | Check the named values against the original record. Correct errors; keep genuine values. If the data are positive and skewed, `log_additive` may suit them better. |
 | `No treatment data in bins` | Those months are not tested. |
 | `treatment_year_index=... but the data is dated ...` | You overrode the year; check this was intended. |
 | `Nothing can be flagged at alpha=...` | `n_bootstrap` too small for that alpha. |

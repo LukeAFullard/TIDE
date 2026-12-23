@@ -687,6 +687,30 @@ def test_extreme_values_respect_quiet_months_and_gaps():
     assert caught >= 34 and warned <= 8, (caught, warned)
 
 
+def test_extreme_value_warning_ignores_ordinary_extremes():
+    """Real records have many genuine extremes. The first version of the rule
+    warned on 47-82% of real river records, too many to be of use."""
+    warned = 0
+    for seed in range(60):
+        rng = np.random.default_rng(seed)
+        hist = 10 + rng.standard_t(4, size=(20, 12))             # heavy tails, no errors
+        fit = fit_historical(_monthly(hist), "date", "value", TideConfig(n_bootstrap=100))
+        warned += bool(fit.extreme_values)
+    assert warned <= 15, warned
+
+
+def test_several_errors_do_not_hide_each_other():
+    """Errors must stand apart from the rest, but two or more of similar size,
+    such as a repeated "no data" code, do not stand apart from each other."""
+    rng = np.random.default_rng(51)
+    hist = 10 + rng.normal(size=(15, 12))
+    bad = [(1, 3), (4, 8), (7, 0), (11, 5)]
+    for year, month in bad:
+        hist[year, month] = -999.0
+    fit = fit_historical(_monthly(hist), "date", "value", TideConfig(n_bootstrap=100))
+    assert {c[:2] for c in fit.extreme_values} == {(2000 + y, m + 1) for y, m in bad}
+
+
 def test_extreme_values_work_with_any_number_of_bins():
     rng = np.random.default_rng(46)
     for bin_days in (365, 180, 90, 7):
