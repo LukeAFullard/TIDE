@@ -200,7 +200,8 @@ shows it on its own line. **Decide before looking at the data which of the
 two answers your question, and report that one**: picking whichever is
 significant raises the false-alarm rate to 5–16%. Where high and low years
 come in runs, expect up to 10% false alarms at a stated 5%
-(`METHODS.md` section 4).
+(`METHODS.md` section 4). Do not use it where 80% or more of the historical
+values are identical non-detects; you get a warning.
 
 **Sustained departure.** "Was there a run of 3 months that was
 consistently high (or low)?":
@@ -384,6 +385,7 @@ flagged, and the months flagged are exactly those outside the band in
 | `Bins left out of the analysis` | Some months have too little history and are not tested. |
 | `Only N historical years` | Valid, but only large changes are detectable. |
 | `In bins [...] at least half the historical values are identical` | Usually non-detects. Results in those months are approximate. |
+| `About N% of the historical values tested are identical` | Usually non-detects. Do not rely on the whole-year p-value or interval; the main test is not reliable either. Report the share of detects instead. |
 | `N historical value(s) lie far outside the rest` | Check the named values against the original record. Correct errors; keep genuine values. If the data are positive and skewed, `log_additive` may suit them better. |
 | `No treatment data in bins` | Those months are not tested. |
 | `treatment_year_index=... but the data is dated ...` | You overrode the year; check this was intended. |

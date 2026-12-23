@@ -20,7 +20,8 @@ from scipy.stats import nct, t as student_t
 
 from .engine import (
     TideFit, TideConfig, fit_historical, test_treatment,
-    _null_scores, _directional, _whole_year_reference, _resolve_rng, _le, _VALID_ALTERNATIVES,
+    _null_scores, _directional, _warn_if_mostly_identical,
+    _whole_year_reference, _resolve_rng, _le, _VALID_ALTERNATIVES,
 )
 
 
@@ -67,6 +68,7 @@ def estimate_power(fit: TideFit, effect_sizes, alpha: float = 0.05,
     rng = _resolve_rng(rng)
     idx = [_next_year_index(fit)] * n_treatment_years
     if test == "whole_year":
+        _warn_if_mostly_identical(fit, np.ones(len(fit.bins), dtype=bool))
         _, _, se, df = _whole_year_reference(fit, np.ones(len(fit.bins), dtype=bool), idx)
         crit = student_t.isf(alpha / (2 if alternative == "two-sided" else 1), df)
         def power(effect):

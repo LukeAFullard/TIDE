@@ -11,7 +11,7 @@ then:
     pip install python-calamine
     python tests/lawa_study.py path/to/workbook1.xlsx path/to/workbook2.xlsx ...
 
-About 20 minutes on 4 cores for the three North Island workbooks;
+About 25 minutes on 4 cores for the three North Island workbooks;
 --series 500 uses a random 500 records for a quick look, --only A one section.
 
 A record is one site and one indicator with at least 11 years that have data
@@ -26,6 +26,9 @@ A. False alarms. Nobody knows which real years were "normal", so the years of
 B. How often the fit warns about extreme values, and how often it names an
    error planted in a random month.
 C. Chance of finding a doubling of every month, from estimate_power.
+D. False alarms as in A (10 random orders), for records where one value makes
+   up 30% or more of the measurements, mostly non-detects. Split by the share
+   of identical values that sets off the whole-year test's warning.
 """
 
 import argparse
@@ -41,6 +44,7 @@ import pandas as pd
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from tide_lite import TideConfig, estimate_power, fit_historical, test_treatment  # noqa: E402
+from tide_lite.engine import MAX_IDENTICAL_SHARE  # noqa: E402
 
 ALPHA = 0.05 * (1 + 1e-9)
 PLANTED = {"x100": 100, "x1000": 1000, "4 months x1000": 1000}
@@ -90,8 +94,9 @@ def one_test(job):
         fit = fit_historical(pd.concat(parts[:n]), "date", "value", config(log, 1000))
         r = test_treatment(fit, parts[n], rng=int(rng.integers(1 << 31)), whole_year=True)
     except ValueError:                    # e.g. a record that does not vary at all
-        return key[1], np.nan, np.nan, np.nan
-    return key[1], r.p_value, r.whole_year.p_value, fit.between_year_var_frac
+        return key[1], np.nan, np.nan, np.nan, np.nan
+    return (key[1], r.p_value, r.whole_year.p_value, fit.between_year_var_frac,
+            fit.identical_share.mean())
 
 
 def one_warning(job):
@@ -134,7 +139,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("workbooks", nargs="+")
     ap.add_argument("--series", type=int, help="use this many records, chosen at random")
-    ap.add_argument("--only", default="ABC", help="sections to run, e.g. --only B")
+    ap.add_argument("--only", default="ABCD", help="sections to run, e.g. --only B")
     args = ap.parse_args()
     t0 = time.time()
     with Pool(min(4, os.cpu_count() or 1)) as pool:
@@ -177,6 +182,22 @@ def main():
                 jobs = [(k, clean[k], n, True) for k in pick(n, False, 300)]
                 print(f"   {n} years, {len(jobs)} records:  "
                       + " | ".join(f"{v:.0%}" for v in np.mean(pool.map(one_power, jobs, chunksize=4), axis=0)), flush=True)
+        if "D" in args.only:
+            print("\nD. Whole-year test flagged at 5% | 1% | 0.1%;  main test at 5% | 1%")
+            for log in (True, False):
+                jobs = [(k, clean[k], n, log, s) for n in (10, 20) for k in pick(n + 1, False)
+                        if clean[k][0]["value"].value_counts(normalize=True).iloc[0] >= 0.3
+                        for s in range(1, 11)]
+                x = pool.map(one_test, jobs, chunksize=8)
+                site = np.array([r[0] for r in x])
+                p = np.array([r[1:] for r in x], dtype=float)
+                for name, m in ((f"{MAX_IDENTICAL_SHARE:.0%} or more identical", p[:, 3] >= MAX_IDENTICAL_SHARE),
+                                ("fewer", p[:, 3] < MAX_IDENTICAL_SHARE)):
+                    q = p[m]
+                    print(f"   {'log_additive' if log else 'additive':12s} {name:21s} {len(q)} tests, "
+                          f"{len(set(site[m]))} sites:  {rate(q[:, 1], site[m])} | {np.mean(q[:, 1] <= 0.01):.1%} | "
+                          f"{np.mean(q[:, 1] <= 0.001):.1%};  {np.mean(q[:, 0] <= ALPHA):.1%} | "
+                          f"{np.mean(q[:, 0] <= 0.01 * (1 + 1e-9)):.1%}", flush=True)
     print(f"\n({time.time() - t0:.0f} s)")
 
 

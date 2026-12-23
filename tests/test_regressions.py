@@ -800,6 +800,39 @@ def test_whole_year_test_refuses_a_record_that_does_not_vary():
         _whole(fit, np.arange(12.0) + 1)
 
 
+def test_whole_year_test_warns_when_most_values_are_identical():
+    """A real record with 98% non-detects gave p = 1e-10 for a 7% change."""
+    from tide_lite import estimate_power
+    rng = np.random.default_rng(52)
+    config = TideConfig(n_bootstrap=100)
+
+    def record(share):
+        x = np.where(rng.random((13, 12)) < share, 0.01, 0.01 + 0.002 * rng.random((13, 12)))
+        return fit_historical(_monthly(x[:12]), "date", "value", config), x[12]
+
+    fit, year = record(0.95)
+    with pytest.warns(UserWarning, match="whole-year p-value and interval are not reliable"):
+        r = _whole(fit, year)
+    assert "Do not rely on the whole-year test" in summarize(fit, r)
+    with pytest.warns(UserWarning, match="not reliable"):
+        estimate_power(fit, [0.001], test="whole_year")
+    # Only this test needs it, and not at 60% identical, where the rates were fine.
+    with warnings.catch_warnings():
+        warnings.filterwarnings("error", message=".*not reliable.*")
+        test_treatment(fit, _monthly(year[None], 2012), rng=1)
+        fit, year = record(0.5)
+        assert "Do not rely" not in summarize(fit, _whole(fit, year))
+
+
+def test_identical_values_are_counted_before_a_trend_is_removed():
+    """Removing a trend makes identical values differ."""
+    hist = np.full((12, 12), 0.01)
+    hist[:, :7] += 0.001 * np.arange(12)[:, None]                # 7 months rise, 5 never change
+    fit = fit_historical(_monthly(hist), "date", "value", TideConfig(n_bootstrap=100))
+    assert fit.trend["applied"]
+    assert np.allclose(fit.identical_share, [1 / 12] * 7 + [1.0] * 5)
+
+
 def test_whole_year_power_matches_the_test():
     from tide_lite import estimate_power
     rng = np.random.default_rng(50)

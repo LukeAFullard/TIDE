@@ -7,7 +7,8 @@ from __future__ import annotations
 
 from dataclasses import asdict
 
-from .engine import MONTHS, TideFit, TideResult, bin_significant, _le
+from .engine import (MAX_IDENTICAL_SHARE, MONTHS, TideFit, TideResult, bin_significant,
+                     _identical_share, _le)
 
 
 def _bin_names(fit: TideFit, bins) -> str:
@@ -72,6 +73,10 @@ def summarize(fit: TideFit, result: TideResult, alpha: float = 0.05) -> str:
     if result.whole_year is not None:
         notes.append("Two tests were run. Report the one chosen before looking at the data; "
                      "picking whichever is significant raises the false-alarm rate.")
+        share = _identical_share(fit, ~result.missing_bins)
+        if share >= MAX_IDENTICAL_SHARE:
+            notes.append(f"Do not rely on the whole-year test here: about {share:.0%} of the "
+                         f"historical values are identical (usually non-detects).")
     if fit.trend["applied"]:
         unit = "log units" if fit.trend["log_space"] else f"{fit.value_col}"
         notes.append(f"A historical trend of {fit.trend['slope_per_year']:+.3g} {unit}/year was "

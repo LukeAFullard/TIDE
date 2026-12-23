@@ -49,7 +49,7 @@ Answer: YES: the period was outside the site's normal range at alpha=0.05 (p = 0
 Bins outside the normal range: Mar, Sep, Oct, Dec.
 Typical difference from the historical level: +1.637 (units of 'value'; median over 12 tested bins).
 Notes: ...
-Reproduce with: tide_lite 0.7.1; TideConfig(...); mode='prediction', alternative='two-sided', rng=42; fit fingerprint a36477f6ceb4587b.
+Reproduce with: tide_lite 0.7.2; TideConfig(...); mode='prediction', alternative='two-sided', rng=42; fit fingerprint a36477f6ceb4587b.
 ```
 
 - **Answer**: YES means the period was unusual for this site. NO means
