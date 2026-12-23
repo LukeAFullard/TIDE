@@ -89,12 +89,8 @@ documented reason, not because it is inconvenient. Infinite values are
 refused with an error.
 
 **Rounding.** If values are recorded in steps of about half a month's
-normal spread or more, expect 8–13% false alarms at a stated 5%. Use the
+normal spread or more, expect 7–12% false alarms at a stated 5% (10–20 years of history). Use the
 unrounded values if you have them.
-
-**Months of very different variability.** If some months vary 5 times more
-than others, changes in the quiet months are easily missed. If the
-high-value months are also the variable ones, `log_additive` usually helps.
 
 **Zero or negative values** rule out `detrend_mode="log_additive"`; use
 the default `"additive"`.
@@ -115,10 +111,11 @@ fit = fit_historical(history, "date", "value", config)
 | Setting | Default | Change it when |
 |---|---|---|
 | `bin_days` | `"month"` | You have frequent data and care about weekly detail (`7`). |
-| `detrend_mode` | `"additive"` | Values are positive and skewed, or changes are naturally proportional (concentrations that vary by factors): `"log_additive"`. With strongly skewed data the default flags up to 8% at a stated 5%. Use `"none"` to never remove a trend (see below). |
+| `detrend_mode` | `"additive"` | Values are positive and skewed, or changes are naturally proportional (concentrations that vary by factors): `"log_additive"`. With strongly skewed data the default flags up to 9% at a stated 5% (12% with 5 years). Use `"none"` to never remove a trend (see below). |
 | `n_bootstrap` | `2000` | Use 4000+ for `MonitoringSeries`, or for reporting p-values below 0.01. |
 | `max_missing_frac` | `0.5` | Rarely. Raising it admits sparser years. |
 | `min_bin_coverage` | `0.75` | Rarely. |
+| `level_weighting` | `"precision"` | Only to continue monitoring started, or reproduce results made, before 0.5.0: `"equal"`. |
 | `mk_alpha` | `0.10` | Rarely. The trend is removed if Mann-Kendall p is below this. |
 
 **Should a trend be removed?** By default, if the history shows a steady
@@ -244,8 +241,8 @@ series.check(df_2025, rng=2025)
 (other data or settings) raises an error, because changing the baseline
 part-way breaks the budget. When the horizon is used up, call
 `series.renew()`. Measured over 10 years the chance of ever flagging a
-normal year was 4–12% for a 5% budget with 20–40 years of history. Over the
-default 20-year horizon it was 4–15%. Treat the budget as approximate and
+normal year was 4–11% for a 5% budget with 20–40 years of history. Over the
+default 20-year horizon it was 4–12%. Treat the budget as approximate and
 prefer a shorter horizon.
 
 ### Power and sensitivity
@@ -351,7 +348,7 @@ flagged, and the months flagged are exactly those outside the band in
 | `This horizon cannot flag anything` | `alpha_total / n_years_horizon` is below the smallest possible p-value. Raise `n_bootstrap` as suggested. |
 | `The monitoring horizon of N checks is used up` | Call `.renew()`. |
 | `Year(s) ... have already been checked` | Each year is checked once per horizon. |
-| `This monitoring state was created with a different historical fit` | Re-create the fit with exactly the same history and `TideConfig` as before. For a file saved by 0.3.0 or earlier, also pass `pool_window_radius=1` (the old default), or start a new series. |
+| `This monitoring state was created with a different historical fit` | Re-create the fit with exactly the same history and `TideConfig` as before. For a file saved before 0.5.0, also pass `level_weighting="equal"`, and before 0.4.0 `pool_window_radius=1` (the old defaults; the message says which), or start a new series. |
 | `consecutive_required must be >= 1` | Use 2 or more. |
 | `... must be one of ...` / `... must be between ...` | A misspelled or impossible setting. |
 

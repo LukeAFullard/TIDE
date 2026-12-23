@@ -60,20 +60,18 @@ stability under other reasonable settings (`sensitivity_grid`).
 ## How much can you trust it?
 
 Measured by simulation (`tests/calibration_study.py`): with 5–40 years of
-history, the test flagged **2.6%–6.6% of genuinely normal years at a
+history, the test flagged **2.4%–6.7% of genuinely normal years at a
 stated 5%**. That covers whole-year shifts, trends, monthly grab samples,
-part years and averages of several years, on a simulated site whose months
-are about equally variable and close to symmetric.
+part years and averages of several years. Months that differ 5–10 times in
+variability gave 3.0%–5.6% (`tests/stress_study.py`).
 
-Real records can be less tidy (`tests/stress_study.py`). The main cautions:
+Real records can be less tidy. The main cautions, from the same stress study:
 
-- **Strongly skewed data** analysed without logs: up to 8% flagged at a
-  stated 5%. Use `detrend_mode="log_additive"` for skewed positive data
-  (4–5%).
+- **Strongly skewed data** analysed without logs: up to 9% flagged at a
+  stated 5% (12% with only 5 years of history). Use `detrend_mode="log_additive"` for skewed positive data
+  (about 4%).
 - **Coarsely rounded data** (steps of half a month's normal spread or
-  more): 8–13% flagged.
-- **Months that differ a lot in variability** (5 times or more): under 2%
-  flagged, so real changes in the quiet months are easily missed.
+  more): 7–12% flagged with 10–20 years.
 - **One extreme value in a history of about 20 years or fewer** can hide a
   real change. Check the history for errors first.
 - **A modest shift of the whole year** is not what the test is best at; it
@@ -87,7 +85,7 @@ out what a reviewer or court is likely to ask about a result (section 7).
 ```
 pip install -e .                  # numpy, pandas, scipy, matplotlib
 python examples/run_example.py    # tutorial on synthetic data; writes example plots
-python -m pytest tests/ -q        # 69 checks, about 30 seconds
+python -m pytest tests/ -q        # 72 checks, about 30 seconds
 ```
 
 ## Documents

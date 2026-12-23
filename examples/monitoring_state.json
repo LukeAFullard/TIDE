@@ -1,16 +1,16 @@
 {
-  "tide_lite_version": "0.4.1",
+  "tide_lite_version": "0.5.0",
   "alpha_total": 0.05,
   "n_years_horizon": 10,
   "alternative": "two-sided",
-  "fit_fingerprint": "6c020442c7677e57",
+  "fit_fingerprint": "a36477f6ceb4587b",
   "checks": [
     {
       "check_number": 1,
       "label": "2020",
       "year_index": 20.0,
       "alpha_used": 0.005,
-      "p_value": 0.11222194451387153,
+      "p_value": 0.08972756810797301,
       "effect_size": 0.5712570508846961,
       "effect_size_trend_adjusted": 0.5712570508846961,
       "flagged": false,
@@ -21,7 +21,7 @@
       "label": "2021",
       "year_index": 21.0,
       "alpha_used": 0.005,
-      "p_value": 0.3649087728067983,
+      "p_value": 0.3549112721819545,
       "effect_size": -0.03491786682328257,
       "effect_size_trend_adjusted": -0.03491786682328257,
       "flagged": false,

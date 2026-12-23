@@ -45,11 +45,11 @@ Example output (from `examples/run_example.py`, whose 2021 has a real change):
 
 ```
 Question: were 2021 values higher or lower than the site's normal range (20 historical years, 2000-2019)?
-Answer: YES: the period was outside the site's normal range at alpha=0.05 (p = 0.003999; at most alpha).
+Answer: YES: the period was outside the site's normal range at alpha=0.05 (p = 0.002; at most alpha).
 Bins outside the normal range: Mar, Sep, Oct, Dec.
 Typical difference from the historical level: +1.637 (units of 'value'; median over 12 tested bins).
 Notes: ...
-Reproduce with: tide_lite 0.4.1; TideConfig(...); mode='prediction', alternative='two-sided', rng=42; fit fingerprint 6c020442c7677e57.
+Reproduce with: tide_lite 0.5.0; TideConfig(...); mode='prediction', alternative='two-sided', rng=42; fit fingerprint a36477f6ceb4587b.
 ```
 
 - **Answer**: YES means the period was unusual for this site. NO means

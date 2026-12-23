@@ -1,5 +1,52 @@
 # Changelog
 
+## 0.5.0
+
+**P-values change. Re-run results produced with earlier versions**,
+especially where some months are much more variable than others.
+
+### Method change
+
+- **The annual level weights each month by its precision.** It was a plain
+  mean over months, so the noise of the most variable months set it. That
+  noise was then added to every month of the synthetic years and swamped the
+  quiet ones. Each month now counts by 1/spread², and what is left of each
+  month is corrected for its own share in the level (METHODS.md section 2,
+  step 7). Measured with 10 and 20 years of history:
+
+  | | 0.4.1 | 0.5.0 |
+  |---|---|---|
+  | Normal years flagged at 5%, months differing 5 times in spread | 1.9%, 1.7% | 4.1%, 4.2% |
+  | ... 10 times | 0.7%, 0.3% | 4.2%, 4.4% |
+  | Real change found in the quietest month (4 SD), 5 times | 18%, 34% | 29%, 50% |
+  | ... 10 times | 4%, 9% | 28%, 55% |
+
+  Where months are about equally variable, error rates and power are nearly
+  the same as before. One cost: the sustained test finds somewhat fewer
+  single-month changes and moderate whole-year shifts.
+- `TideConfig(level_weighting="equal")` gives the previous method exactly,
+  with the same fingerprint as 0.4.1.
+
+### Monitoring already under way
+
+State saved before 0.5.0 will not load against a fit with the new default.
+To continue that horizon as committed, refit with
+`TideConfig(..., level_weighting="equal")`; the error message says so. Or
+keep the old file as the record of the checks so far and start a new series.
+
+### Not solved
+
+One extreme value in a record of about 20 years or fewer can still hide a
+real change. It acts through the resampled month patterns, not the annual
+level. Coarse rounding and strong skew still raise the false-alarm rate.
+
+### Documentation
+
+- All error rates and power figures re-measured; `tests/stress_study.py`
+  gains 5-year records, more cases, `--level equal` for comparison, and a
+  section on projecting a false trend, whose published false-alarm rates
+  were too narrow (4–31% ten years past the record, not 16–29%).
+
 ## 0.4.1
 
 Two defects fixed and the documentation corrected after a further audit.

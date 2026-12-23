@@ -16,7 +16,7 @@ The catch is the "if": each check is tested far out in the tail of the
 null distribution (0.0025 for alpha_total=0.05 over 20 years), and a null
 built from N historical years is least accurate there. Measured with a
 5% budget and 20-40 years of history, the chance of ever flagging a normal
-year was 4-12% over a 10-check horizon and 4-15% over the default 20
+year was 4-11% over a 10-check horizon and 4-12% over the default 20
 (METHODS.md section 4). Use 20+ years and n_bootstrap >= 4000, and treat
 the budget as approximate.
 
@@ -96,8 +96,8 @@ class MonitoringSeries:
                 f"MonitoringSeries is fitted on {len(fit.years_used)} historical years. "
                 f"Its per-check threshold ({self.alpha_per_check:.4f}) is far into the "
                 f"tail of the null, which a short record cannot pin down: in simulation "
-                f"a 5% budget over 10 checks ran at up to 12% with 10 years of history "
-                f"(up to 12% with 20-40, and up to 15% over 20 checks). Use 20+ years and treat the budget as "
+                f"a 5% budget over 10 checks ran at up to 8% with 10 years of history "
+                f"(up to 11% with 20-40, and up to 12% over 20 checks). Use 20+ years and treat the budget as "
                 f"approximate (METHODS.md section 4).",
                 UserWarning, stacklevel=2,
             )
@@ -184,12 +184,16 @@ class MonitoringSeries:
             msg = ("This monitoring state was created with a different historical fit "
                    "(different data, years or settings). Re-create the fit exactly as "
                    "before (same historical data and TideConfig), or start a new series.")
-            if _saved_before(d.get("tide_lite_version"), (0, 4, 0)) and fit.config.pool_window_radius == 0:
-                msg += (" This state was saved by tide_lite "
-                        f"{d.get('tide_lite_version') or '0.3.0 or earlier'}, whose default was "
-                        "pool_window_radius=1 (0.4.0 changed it to 0; see CHANGELOG.md). "
+            version, old = d.get("tide_lite_version"), []
+            if _saved_before(version, (0, 4, 0)) and fit.config.pool_window_radius == 0:
+                old.append("pool_window_radius=1")
+            if _saved_before(version, (0, 5, 0)) and fit.config.level_weighting != "equal":
+                old.append('level_weighting="equal"')
+            if old:
+                msg += (f" This state was saved by tide_lite {version or '0.3.0 or earlier'}, "
+                        f"whose defaults were different (see CHANGELOG.md). "
                         "To continue this horizon exactly as committed, refit with "
-                        "TideConfig(..., pool_window_radius=1). Or keep this file as the "
+                        f"TideConfig(..., {', '.join(old)}). Or keep this file as the "
                         "record of the checks so far and start a new MonitoringSeries on a "
                         "new fit. Either way, state which you did in the report.")
             raise ValueError(msg)

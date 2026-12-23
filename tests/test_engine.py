@@ -14,6 +14,7 @@ METHODS.md tables is tests/calibration_study.py.
 import os
 import sys
 import warnings
+from types import SimpleNamespace
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
@@ -221,14 +222,14 @@ def test_cumulative_flags_then_clears():
 
 
 def test_first_recovery_requires_consecutive():
-    fit, rng = make_fit(seed=450, n_years=20)
-    effects = [3.0, 2.5, 0.0, 0.0, 0.0]
-    rows = cumulative_test(fit, [CumulativeWindow(f"w{i}", make_year(rng, 2600 + i, effect=e))
-                                 for i, e in enumerate(effects)], rng=rng)
-    assert rows[0].significant and rows[1].significant
-    rec = first_recovery(rows, consecutive_required=2)
-    assert rec.recovered and rec.recovered_at_index == 2
-    assert not first_recovery(rows[:1], consecutive_required=2).recovered
+    """The rule itself, on given outcomes (True = significant)."""
+    def recovered_at(*significant):
+        rows = [SimpleNamespace(label=f"w{i}", significant=s) for i, s in enumerate(significant)]
+        return first_recovery(rows, consecutive_required=2).recovered_at_index
+    assert recovered_at(True, True, False, False, False) == 2
+    assert recovered_at(True, False, True, False, False) == 3      # one clear window is not enough
+    assert recovered_at(True, False) is None
+    assert recovered_at(True) is None
 
 
 # ---------------------------------------------------------------------------
