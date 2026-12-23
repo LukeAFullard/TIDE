@@ -52,7 +52,8 @@ cautions apply to every result:
 | After a known event, is its effect still visible, year by year? | `cumulative_test` + `first_recovery` |
 | Each new year as it arrives, with an approximate false-alarm budget over many years | `MonitoringSeries` (needs 20+ years of history) |
 
-Also: which months (`bin_significant`), a sustained multi-month departure
+Also: whether the year as a whole was high or low (`whole_year=True`),
+which months (`bin_significant`), a sustained multi-month departure
 (`run_lengths=[3]`), one-sided questions such as "higher than normal?"
 (`alternative="greater"`), detectable effect size (`estimate_power`), and
 stability under other reasonable settings (`sensitivity_grid`).
@@ -73,9 +74,14 @@ Real records can be less tidy. The main cautions, from the same stress study:
 - **Coarsely rounded data** (steps of half a month's normal spread or
   more): 7–12% flagged with 10–20 years.
 - **One extreme value in a history of about 20 years or fewer** can hide a
-  real change. Check the history for errors first.
-- **A modest shift of the whole year** is not what the test is best at; it
-  looks for the most unusual month.
+  real change. The fit warns and names such values; check them for errors.
+- **A modest shift of the whole year** is not what the main test is best at;
+  it looks for the most unusual month. If that is your question, decide so in
+  advance and use `whole_year=True`: with 10 years of history it found a
+  shift of 1 SD in every month 84–88% of the time (main test 14–38%) when
+  there are no wet and dry years. When there are, neither test can find a
+  modest shift. It flags 4–7% of normal years at a stated 5%, up to 10%
+  where high and low years come in runs and 9% with a weak trend.
 
 Details, assumptions and limitations are in `METHODS.md`, which also sets
 out what a reviewer or court is likely to ask about a result (section 7).
@@ -85,7 +91,7 @@ out what a reviewer or court is likely to ask about a result (section 7).
 ```
 pip install -e .                  # numpy, pandas, scipy, matplotlib
 python examples/run_example.py    # tutorial on synthetic data; writes example plots
-python -m pytest tests/ -q        # 72 checks, about 30 seconds
+python -m pytest tests/ -q        # 82 checks, about 45 seconds
 ```
 
 ## Documents

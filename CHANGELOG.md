@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.7.0
+
+**Existing results are unchanged**: the same p-values and fingerprints as
+0.6.0. Saved monitoring state from 0.5.0 and 0.6.0 loads as before.
+
+- **New: a test for the year as a whole**,
+  `test_treatment(..., whole_year=True)`. The main test looks for the most
+  unusual month and often misses a modest shift of every month. With 10
+  years of history and no wet and dry years, a shift of 1 SD was found 84%
+  of the time (main test 14%). With wet and dry years a modest shift
+  remains hard to find. `result.whole_year` holds the p-value, the shift and
+  its interval; `summarize` reports it on its own line.
+- It flags 4–7% of normal years at a nominal 5%, and up to 10% where
+  neighbouring years are alike (METHODS.md section 4).
+- `estimate_power(..., test="whole_year")` gives its power.
+
+## 0.6.0
+
+**Results are unchanged**: the same p-values and fingerprints as 0.5.0.
+Saved monitoring state from 0.5.0 loads as before.
+
+- **The fit names extreme historical values to check.** In a record of about
+  20 years or fewer, one wrong value can hide a real change, and nothing
+  said so. Such values are now listed in a warning, in `fit.extreme_values`
+  and in `summarize`. Nothing is removed. With 10 years of history it named
+  96% of values 8 SD off, and warned about 4% of tidy records (METHODS.md
+  section 4).
+- The tests run automatically on every pull request, on Python 3.10 with the
+  oldest supported versions of each dependency and on 3.12 and 3.14 with the
+  latest.
+
 ## 0.5.0
 
 **P-values change. Re-run results produced with earlier versions**,

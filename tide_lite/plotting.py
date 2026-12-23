@@ -15,11 +15,8 @@ import numpy as np
 import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
 
-from .engine import (TideFit, TideResult, get_envelope, bin_significant,
+from .engine import (MONTHS, TideFit, TideResult, get_envelope, bin_significant,
                      significance_band, DepartureRecovery)
-
-_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
-           "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
 
 def _legend_outside(ax, **kw):
@@ -41,14 +38,14 @@ def _fmt_p(p, n_reference):
 
 
 def _bin_name(fit: TideFit, b) -> str:
-    return _MONTHS[int(b) - 1] if fit.config.bin_days == "month" else str(int(b))
+    return MONTHS[int(b) - 1] if fit.config.bin_days == "month" else str(int(b))
 
 
 def _label_bins(ax, fit: TideFit):
     x = np.asarray(fit.bins)
     if fit.config.bin_days == "month":
         ax.set_xticks(x)
-        ax.set_xticklabels([_MONTHS[b - 1] for b in x])
+        ax.set_xticklabels([MONTHS[b - 1] for b in x])
         ax.set_xlabel("month")
     else:
         ax.set_xlabel(f"bin ({fit.config.bin_days}-day)")

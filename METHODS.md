@@ -5,7 +5,7 @@ how well it performs. It is written for reviewers, for technical
 appendices, and for anyone who has to explain a result to a regulator or a
 court. For how to *use* the tool, see `USER_GUIDE.md`.
 
-Version: tide_lite 0.5.0.
+Version: tide_lite 0.7.0.
 
 ---
 
@@ -74,6 +74,15 @@ bar historical years must clear. Missing bins are named in a warning and
 never count as evidence either way. A warning is also given if the tested
 period is sampled more than twice as often as the history.
 
+**Extreme historical values.** After step 7 the fit names any historical
+value so far from the rest that it may be an error, with its date and
+original value, in a warning, in `fit.extreme_values` and in `summarize`.
+It is only a prompt to check: nothing is removed and no result changes.
+Each departure from step 6 is divided by the typical spread of its time of
+year (the geometric mean over about 5 months), less the year's median
+score, and compared with a Student-t quantile, Bonferroni-corrected over
+all values. Performance is in section 4.
+
 **Optional extras on the same null draws:**
 - *Sustained departure* (`run_lengths=[k]`): the largest average score over
   k consecutive bins, which must lean one way. It is more sensitive to a
@@ -85,6 +94,24 @@ period is sampled more than twice as often as the history.
   it is not allowed to shrink with averaging.
 - *Several periods*: Holm (1979) correction across events (`sequential_test`),
   or a fixed per-check threshold α/horizon (`MonitoringSeries`).
+
+**Whole-year test** (`whole_year=True`; a separate question, not based on
+the null draws). "Was the period as a whole high or low?" Each year is
+reduced to one number: the mean of its departures from the seasonal
+medians, over the tested months, each weighted by 1/spread. The period's
+number is compared with the historical ones by a Student-t prediction
+interval, with N−1 degrees of freedom, or N−2 with the extra uncertainty of
+the slope if a trend was removed. Years averaged with `mode="confidence"`
+count as the mean of that many years.
+- Spreads are smoothed over about 5 neighbouring months, and a historical
+  year is weighted by the spreads of the *other* years. Without these, the
+  historical years are fitted too closely and 6–11% of normal years were
+  flagged at 5%.
+- The weights are 1/spread, not 1/spread² as in step 7. The latter finds an
+  equal shift of all months a little more often, but misses more when the
+  variable months shift more, as real shifts often do.
+- It works for `test_treatment` only, not for the sequential, cumulative or
+  monitoring functions.
 
 ## 3. Assumptions
 
@@ -190,7 +217,7 @@ horizon is closer to it.
 ### Harder conditions
 
 The same question for less tidy data. Reproduce with
-`python tests/stress_study.py` (about 4 minutes; add `--level equal` for the
+`python tests/stress_study.py` (about 6 minutes; add `--level equal` for the
 "before 0.5.0" columns). One value per month is
 simulated directly; **SD** is one month's own year-to-year standard
 deviation. Each cell is 400 histories with 200 normal years each; standard
@@ -220,8 +247,56 @@ Running both the main and the sustained test and reporting whichever is
 significant flagged 4–6% of normal years on tidy data and up to about 13%
 in the harder conditions. Choose one in advance.
 
-**Earlier versions.** Versions 0.4.0 and 0.4.1 were close to their stated rate
-only when months were about equally variable; otherwise they flagged too few
+**Whole-year test** (`tests/stress_study.py`, sections A and F; standard
+errors 0.6 points or less):
+
+| False-alarm rate, 5, 10 and 20 historical years | At α = 0.05 | At α = 0.01 |
+|---|---|---|
+| Tidy data | 4.9%, 4.7%, 6.4% | 0.9%, 0.8%, 1.5% |
+| Moderate whole-year shifts | 6.6%, 5.9%, 5.9% | 1.3%, 1.3%, 1.3% |
+| ... correlation between years 0.5 | 8.2%, 8.3%, 7.9% | 1.5%, 2.0%, 1.9% |
+| ... correlation between years 0.7 | 9.1%, 10.2%, 10.1% | 1.9%, 2.6%, 2.7% |
+| Correlation of 0.8 between neighbouring months | 6.8%, 6.2%, 6.8% | 1.3%, 1.4%, 1.6% |
+| Spread differs 5 times between months | 4.8%, 5.5%, 5.6% | 0.9%, 1.3%, 1.2% |
+| ... with moderate whole-year shifts | 7.1%, 6.3%, 5.2% | 1.9%, 1.4%, 1.0% |
+| Heavy-tailed monthly values (t, 3 d.f.) | 5.6%, 6.3%, 6.1% | 1.5%, 2.0%, 2.1% |
+| Log-normal, log SD 1, default `additive` | 6.3%, 5.9%, 5.4% | 2.1%, 2.5%, 2.5% |
+| Rounded to steps of 0.5 SD | 4.9%, 5.6%, 5.5% | 0.8%, 1.2%, 1.1% |
+| Moderate shifts, 30% of months missing | 7.4%, 6.9%, 5.6% | 1.2%, 1.6%, 1.2% |
+| No whole-year shifts, 30% of months missing | 5.6%, 2.9%, 3.1% | 1.9%, 0.5%, 0.5% |
+| Moderate shifts, January–June only | 5.8%, 5.8%, 5.7% | 1.1%, 1.3%, 1.2% |
+| Moderate shifts, three years averaged | 7.4%, 6.3%, 6.4% | 1.4%, 1.6%, 1.4% |
+| Moderate shifts, real trend of 0.2 SD a year | 7.5%, 8.9%, 5.3% | 1.5%, 2.1%, 1.1% |
+| Moderate shifts, real trend of 1 SD a year | 8.8%, 5.0%, 5.4% | 1.2%, 0.9%, 1.1% |
+
+It copes better than the main test with skewed or rounded data, because
+averaging over months evens those out. Its weak point is persistence:
+where high and low years come in runs, a normal year can differ from the
+record more than the test allows for. Reporting whichever of this and the
+main test is significant flagged 5–16% of normal years. Choose one in
+advance.
+
+**Warning about extreme historical values** (`tests/stress_study.py`,
+section E; 600 histories per cell, 5, 10, 20 and 40 years):
+
+| Share of records | |
+|---|---|
+| Ordinary record gets a warning: tidy data | 1%, 4%, 3%, 3% |
+| ... spread differs 5 times between months | 2%, 5%, 10%, 14% |
+| ... spread differs 10 times | 2%, 8%, 15%, 26% |
+| ... 30% of months missing | 4%, 4%, 4%, 5% |
+| ... log-normal, log SD 1, `log_additive` | 1%, 4%, 4%, 4% |
+| ... log-normal, log SD 1, default `additive` | 76%, 100%, 100%, 100% |
+| One wrong value named: 5 SD off | 14%, 41%, 60%, 72% |
+| ... 8 SD off | 58%, 96%, 100%, 100% |
+| ... 12 SD off | 94%, 100%, 100%, 100% |
+
+Strongly skewed data analysed without logs nearly always gets the warning.
+That is useful: such data also raise the false-alarm rate (above), and
+`log_additive` cures both.
+
+**Earlier versions.** Versions 0.5.0 to 0.7.0 give the same main-test results.
+Versions 0.4.0 and 0.4.1 were close to their stated rate only when months were about equally variable; otherwise they flagged too few
 years and missed changes in quiet months (last column above). Version 0.3.0 flagged 3.4%–7.1% at a nominal 5% and
 up to 4.2% at a nominal 1%; version 0.2.0 flagged 2.7%–16.1% and up to
 12.6%. Results from earlier versions should be re-run (`CHANGELOG.md`).
@@ -242,24 +317,29 @@ your own fit for your own numbers.
 
 **What costs power** (`tests/stress_study.py`; 10 and 20 historical years,
 α = 0.05). "Annual-mean t" is a much simpler test, a Student-t prediction
-interval for the year's mean, for comparison:
+interval for the year's unweighted mean, for comparison:
 
-| Change | Main test | Main test before 0.5.0 | Sustained, 3 months | Annual-mean t |
-|---|---|---|---|---|
-| Whole year +2 SD, no whole-year shifts | 45%, 63% | 45%, 65% | 78%, 97% | 100%, 100% |
-| Whole year +2 SD, moderate whole-year shifts | 14%, 20% | 13%, 20% | 16%, 22% | 24%, 26% |
-| Whole year +4 SD, no whole-year shifts | 94%, 100% | 90%, 100% | 100%, 100% | 100%, 100% |
-| ... with one +5 SD outlier in the history | 82%, 94% | 78%, 94% | 99%, 100% | 100%, 100% |
-| ... with one +8 SD outlier | 59%, 70% | 58%, 73% | 94%, 100% | 100%, 100% |
-| ... with one +15 SD outlier | 15%, 43% | 17%, 47% | 70%, 93% | 100%, 100% |
-| July only, +4 of July's own SD, equal spread | 31%, 53% | 30%, 55% | 17%, 31% | 17%, 19% |
-| ... spread differs 5 times, July the quietest | 29%, 50% | 18%, 34% | 15%, 26% | 6%, 6% |
-| ... spread differs 10 times, July the quietest | 28%, 55% | 4%, 9% | 14%, 32% | 6%, 6% |
+| Change | Main test | Main test before 0.5.0 | Sustained, 3 months | Annual-mean t | Whole-year test |
+|---|---|---|---|---|---|
+| Whole year +1 SD, no whole-year shifts | 14%, 18% | n/a | 21%, 36% | 85%, 90% | 84%, 89% |
+| ... spread differs 5 times (+1 = the average month's SD) | 23%, 36% | n/a | 41%, 75% | 60%, 68% | 85%, 92% |
+| ... spread differs 10 times | 38%, 56% | n/a | 74%, 94% | 40%, 49% | 88%, 95% |
+| Whole year +2 SD, no whole-year shifts | 45%, 63% | 45%, 65% | 78%, 97% | 100%, 100% | 100%, 100% |
+| Whole year +2 SD, moderate whole-year shifts | 14%, 20% | 13%, 20% | 16%, 22% | 24%, 26% | 25%, 28% |
+| Whole year +4 SD, no whole-year shifts | 94%, 100% | 90%, 100% | 100%, 100% | 100%, 100% | 100%, 100% |
+| ... with one +5 SD outlier in the history | 82%, 94% | 78%, 94% | 99%, 100% | 100%, 100% | 100%, 100% |
+| ... with one +8 SD outlier | 59%, 70% | 58%, 73% | 94%, 100% | 100%, 100% | 100%, 100% |
+| ... with one +15 SD outlier | 15%, 43% | 17%, 47% | 70%, 93% | 100%, 100% | 100%, 100% |
+| July only, +4 of July's own SD, equal spread | 31%, 53% | 30%, 55% | 17%, 31% | 17%, 19% | 18%, 20% |
+| ... spread differs 5 times, July the quietest | 29%, 50% | 18%, 34% | 15%, 26% | 6%, 6% | 13%, 13% |
+| ... spread differs 10 times, July the quietest | 28%, 55% | 4%, 9% | 14%, 32% | 6%, 6% | 12%, 13% |
 
 The main test looks for the most unusual single month. It is the better
-choice for a change in one or a few months; for a modest shift of the
-whole year, the sustained test or a comparison of annual means is more
-sensitive.
+choice for a change in one or a few months. For a modest shift of the
+whole year, `whole_year=True` is far more sensitive, provided wet and dry
+years are not large at the site. Where they are, a modest shift looks like
+an ordinary wet or dry year and no test on one site can find it reliably
+(second row for +2 SD).
 
 ## 5. Limitations
 
@@ -280,10 +360,15 @@ sensitive.
   is therefore in 5% or more of them and sets the critical value, which can
   hide a real change (section 4); with 40 years the effect was negligible.
   This is right if such values are part of normal, and wrong if the value
-  is an error, so check the history first.
+  is an error, so check the values the fit names (section 2). An error of
+  about 5 SD or less is often not named (section 4).
 - **Skewed, heavy-tailed or coarsely rounded data.** Too many false alarms,
   most of all at α = 0.01 (section 4). Use `log_additive` for skewed
   positive data. No setting corrects coarse rounding.
+- **Whole-year test and runs of high or low years.** If neighbouring years
+  tend to be alike it flags 8–10% at a nominal 5%. A real trend too weak to
+  be detected has the same effect (up to 9%). With months missing from the
+  history and no wet and dry years it is cautious instead (about 3% with 10 years or more).
 - **Projecting a trend.** A removed trend is projected to the tested
   year. The further past the record, the more the answer depends on that
   projection. When the removed trend was not real, the false-alarm rate at

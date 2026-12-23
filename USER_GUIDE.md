@@ -82,8 +82,9 @@ approximate.
 out of the test and named in a warning; they are never treated as
 evidence either way.
 
-**Outliers and infinite values.** Check the history for errors before
-fitting. With about 20 years or fewer, one extreme value can widen the normal range
+**Outliers and infinite values.** The fit warns about historical values far
+outside the rest and names them (`fit.extreme_values`). Check each against
+the original record. With about 20 years or fewer, one extreme value can widen the normal range
 of every month and hide a real change (`METHODS.md` section 4). Remove a value only for a
 documented reason, not because it is inconvenient. Infinite values are
 refused with an error.
@@ -180,6 +181,25 @@ To test the **average of several years** (e.g. "were 2021–2023 as a
 whole unusual?"): `test_treatment(fit, df_2021_to_2023, mode="confidence", rng=42)`.
 A month missing in any of those years is left out.
 
+**The whole year.** "Was the year as a whole high or low, whichever months
+caused it?":
+
+```python
+result = test_treatment(fit, df_2024, whole_year=True, rng=42)
+result.whole_year.p_value, result.whole_year.difference
+result.whole_year.interval(0.05)        # 95% interval for the shift
+```
+
+Use it when you expect a change spread over all months, such as a new
+discharge that runs all year. It is far more sensitive to that than the
+main test, and poor at finding a change in one month. If your data cover
+part of a year, it compares the same months of past years. `summarize`
+shows it on its own line. **Decide before looking at the data which of the
+two answers your question, and report that one**: picking whichever is
+significant raises the false-alarm rate to 5–16%. Where high and low years
+come in runs, expect up to 10% false alarms at a stated 5%
+(`METHODS.md` section 4).
+
 **Sustained departure.** "Was there a run of 3 months that was
 consistently high (or low)?":
 
@@ -251,6 +271,7 @@ prefer a shorter horizon.
 from tide_lite import estimate_power, sensitivity_grid
 estimate_power(fit, effect_sizes=[0.5, 1, 2], rng=1)
 # e.g. {0.5: 0.17, 1.0: 0.5, 2.0: 0.98}: share of changed years detected
+estimate_power(fit, effect_sizes=[0.5, 1, 2], test="whole_year")   # for whole_year=True
 sensitivity_grid(history, df_2024, "date", "value", TideConfig(),
                  {"bin_days": [30, 7], "detrend_mode": ["log_additive"]}, rng=42)
 ```
@@ -269,8 +290,9 @@ differences come from the setting alone. Watch `n_historical_years` and
 |---|---|
 | `fit.years_used`, `fit.years_dropped` | Were any years left out that you expected in? |
 | `fit.bins_dropped` | Were any months left out? |
+| `fit.extreme_values` | Historical values to check for errors: (year, bin, value, score), most extreme first. |
 | `fit.trend` | `applied`, `slope_per_year` (log units if `log_space`), `mk_p`. If a trend was removed, the test projects it to the tested year. |
-| `fit.between_year_var_frac` | Share of normal variation that is whole-year shifts. Above about 0.5: a change affecting the whole year is hard to detect, because it looks like a wet or dry year. |
+| `fit.between_year_var_frac` | Share of normal variation that is whole-year shifts. Above about 0.5: a change affecting the whole year is hard to detect with any test here, because it looks like a wet or dry year. |
 | `fit.fingerprint()` | Identifies the settings and binned history behind the fit; record it. |
 
 ### The result
@@ -310,7 +332,7 @@ flagged, and the months flagged are exactly those outside the band in
    fingerprint, version) is kept with the result.
 3. The historical years are all genuinely normal for the question, with no
    change of site, method, laboratory or units within them.
-4. `years_dropped`, `bins_dropped` and any warnings were read and are
+4. `years_dropped`, `bins_dropped`, `extreme_values` and any warnings were read and are
    acceptable.
 5. If a trend was removed, it is plausible, removing it fits the question
    (section 3), and `effect_size_trend_adjusted` is the number quoted.
@@ -360,6 +382,7 @@ flagged, and the months flagged are exactly those outside the band in
 | `Bins left out of the analysis` | Some months have too little history and are not tested. |
 | `Only N historical years` | Valid, but only large changes are detectable. |
 | `In bins [...] at least half the historical values are identical` | Usually non-detects. Results in those months are approximate. |
+| `N historical value(s) lie far outside the rest` | Check the named values against the original record. Correct errors; keep genuine values. If many are listed and the data are positive and skewed, `log_additive` may suit them better. |
 | `No treatment data in bins` | Those months are not tested. |
 | `treatment_year_index=... but the data is dated ...` | You overrode the year; check this was intended. |
 | `Nothing can be flagged at alpha=...` | `n_bootstrap` too small for that alpha. |

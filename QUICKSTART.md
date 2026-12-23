@@ -49,7 +49,7 @@ Answer: YES: the period was outside the site's normal range at alpha=0.05 (p = 0
 Bins outside the normal range: Mar, Sep, Oct, Dec.
 Typical difference from the historical level: +1.637 (units of 'value'; median over 12 tested bins).
 Notes: ...
-Reproduce with: tide_lite 0.5.0; TideConfig(...); mode='prediction', alternative='two-sided', rng=42; fit fingerprint a36477f6ceb4587b.
+Reproduce with: tide_lite 0.7.0; TideConfig(...); mode='prediction', alternative='two-sided', rng=42; fit fingerprint a36477f6ceb4587b.
 ```
 
 - **Answer**: YES means the period was unusual for this site. NO means
@@ -81,8 +81,11 @@ stars mark the months that left it.
 3. If the answer will be used in a decision, work through the checklist in
    `USER_GUIDE.md` section 7.
 
-## 6. More than one period?
+## 6. Other questions
 
+- Was the year as a whole high or low, rather than any one month? →
+  `test_treatment(..., whole_year=True)`. Decide in advance which you will
+  report.
 - Several separate years, "which were unusual?" → `sequential_test`
 - Following one known event over the next years → `cumulative_test`
 - Checking each new year as it arrives → `MonitoringSeries`

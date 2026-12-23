@@ -646,5 +646,152 @@ def test_equal_weighting_reproduces_0_4_1():
         MonitoringSeries.from_dict(new, state)
 
 
+# ---------------------------------------------------------------------------
+# Extreme historical values (0.6.0)
+# ---------------------------------------------------------------------------
+
+def test_extreme_historical_value_is_named():
+    """One wrong value in a short record can hide a real change, and nothing
+    said so. It must be named with its date and original value, also when
+    the fit works in logs, and be repeated in the summary."""
+    rng = np.random.default_rng(45)
+    hist = 10 + rng.normal(size=(12, 12))
+    config = TideConfig(n_bootstrap=200)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")                   # an ordinary record: no warning
+        assert fit_historical(_monthly(hist), "date", "value", config).extreme_values == []
+    hist[7, 2] = 100.0                                   # decimal point slipped, Mar 2007
+    for mode in ("additive", "log_additive"):
+        with pytest.warns(UserWarning, match=r"1 historical value.*Mar 2007 \(100\)"):
+            fit = fit_historical(_monthly(hist), "date", "value",
+                                 TideConfig(n_bootstrap=200, detrend_mode=mode))
+        assert [c[:3] for c in fit.extreme_values] == [(2007, 3, 100.0)]
+    result = test_treatment(fit, _monthly(10 + rng.normal(size=(1, 12)), 2012), rng=1)
+    assert "to check for errors: Mar 2007 (100)" in summarize(fit, result)
+
+
+def test_extreme_values_respect_quiet_months_and_gaps():
+    """An error in a quiet month is small beside the variable months, and a
+    record with gaps must not make ordinary values look extreme."""
+    sd = np.exp(np.log(5) / 2 * np.cos(2 * np.pi * np.arange(12) / 12))       # July quietest
+    caught = warned = 0
+    for seed in range(40):
+        rng = np.random.default_rng(seed)
+        hist = 10 + rng.normal(size=(20, 12)) * sd
+        hist[rng.random(hist.shape) < 0.2] = np.nan
+        config = TideConfig(n_bootstrap=100)
+        warned += bool(fit_historical(_monthly(hist), "date", "value", config).extreme_values)
+        hist[5, 6] = 10 + 10 * sd[6]
+        found = fit_historical(_monthly(hist), "date", "value", config).extreme_values
+        caught += (2005, 7) in [c[:2] for c in found]
+    assert caught >= 34 and warned <= 8, (caught, warned)
+
+
+def test_extreme_values_work_with_any_number_of_bins():
+    rng = np.random.default_rng(46)
+    for bin_days in (365, 180, 90, 7):
+        fit = fit_historical(pd.concat([make_year(rng, 2000 + i) for i in range(8)]), "date",
+                             "value", TideConfig(bin_days=bin_days, n_bootstrap=100))
+        assert isinstance(fit.extreme_values, list)
+
+
+# ---------------------------------------------------------------------------
+# Whole-year test (0.7.0)
+# ---------------------------------------------------------------------------
+
+def _whole(fit, year, **kw):
+    return test_treatment(fit, _monthly(np.atleast_2d(year), 2012), rng=1, whole_year=True, **kw)
+
+
+def test_whole_year_test_finds_what_the_main_test_misses():
+    """Asking for it must not change the main result, and it must see a modest
+    shift of every month that no single month shows."""
+    found_main = found_whole = 0
+    for seed in range(40):                       # power differs a lot between histories
+        rng = np.random.default_rng(seed)
+        fit = fit_historical(_monthly(10 + rng.normal(size=(12, 12))), "date", "value",
+                             TideConfig(n_bootstrap=500))
+        year = 11 + rng.normal(size=12)                          # every month +1 SD
+        r = _whole(fit, year)
+        plain = test_treatment(fit, _monthly(year[None], 2012), rng=1)
+        assert plain.p_value == r.p_value and plain.whole_year is None
+        found_main += r.p_value <= 0.05
+        found_whole += r.whole_year.p_value <= 0.05
+    assert found_whole >= 30 and found_main <= 15, (found_whole, found_main)
+    assert "Whole-year test" in summarize(fit, r) and "Two tests were run" in summarize(fit, r)
+    assert "Whole-year test" not in summarize(fit, plain)
+
+
+@pytest.mark.parametrize("missing, lowest", [(0.0, 0.03), (0.25, 0.015)])
+def test_whole_year_false_alarm_rate(missing, lowest):
+    """Weights taken from each month's own spread flagged about 10% of normal
+    years at a nominal 5%. Months here differ 5 times in spread. With gaps the
+    rate is about 3%: past years with fewer months have noisier levels."""
+    sd = np.exp(np.log(5) / 2 * np.cos(2 * np.pi * np.arange(12) / 12))
+    flagged = []
+    for seed in range(250):
+        rng = np.random.default_rng(seed)
+        hist = 10 + rng.normal(size=(10, 12)) * sd
+        hist[rng.random(hist.shape) < missing] = np.nan
+        fit = fit_historical(_monthly(hist), "date", "value", TideConfig(n_bootstrap=100))
+        flagged += [E._whole_year_test(fit, (10 + rng.normal(size=12) * sd)[fit.bins - 1],
+                                       [10.0], "two-sided").p_value <= 0.05 for _ in range(20)
+                    ] if not fit.trend["applied"] else []
+    assert lowest <= np.mean(flagged) <= 0.075, np.mean(flagged)
+
+
+def test_whole_year_interval_direction_and_units():
+    rng = np.random.default_rng(48)
+    hist, year = 10 + rng.normal(size=(12, 12)), 10.8 + rng.normal(size=12)
+    config = TideConfig(n_bootstrap=100, detrend_mode="none")
+    fit = fit_historical(_monthly(hist), "date", "value", config)
+    w = _whole(fit, year).whole_year
+    # the interval touches 0 exactly at alpha = p
+    assert min(abs(x) for x in w.interval(w.p_value)) < 1e-9 * w.standard_error + 1e-12
+    up, down = (_whole(fit, year, alternative=a).whole_year.p_value for a in ("greater", "less"))
+    assert np.isclose(up + down, 1) and np.isclose(2 * min(up, down), w.p_value)
+    # other units: same p-value, shift in the new units
+    other = fit_historical(_monthly(1000 * hist - 5), "date", "value", config)
+    v = _whole(other, 1000 * year - 5).whole_year
+    assert np.isclose(v.p_value, w.p_value) and np.isclose(v.difference, 1000 * w.difference)
+
+
+def test_whole_year_test_uses_only_the_tested_months():
+    """A part year must be compared with the same months of past years."""
+    rng = np.random.default_rng(49)
+    hist = 10 + rng.normal(size=(12, 12))
+    hist[:, 6:] += 5 * rng.normal(size=12)[:, None]              # July-December: huge year shifts
+    fit = fit_historical(_monthly(hist), "date", "value",
+                         TideConfig(n_bootstrap=100, detrend_mode="none"))
+    year = 12 + rng.normal(size=12)
+    part = np.where(np.arange(12) < 6, year, np.nan)
+    assert _whole(fit, part).whole_year.p_value < 0.01 < _whole(fit, year).whole_year.p_value
+
+
+def test_whole_year_test_refuses_a_record_that_does_not_vary():
+    """Zero year-to-year variation gives p = 0 for any change at all."""
+    fit = fit_historical(_monthly(np.tile(np.arange(12.0), (6, 1))), "date", "value",
+                         TideConfig(n_bootstrap=100))
+    with pytest.raises(ValueError, match="whole-year test cannot be computed"):
+        _whole(fit, np.arange(12.0) + 1)
+
+
+def test_whole_year_power_matches_the_test():
+    from tide_lite import estimate_power
+    rng = np.random.default_rng(50)
+    fit = fit_historical(_monthly(10 + rng.normal(size=(12, 12))), "date", "value",
+                         TideConfig(n_bootstrap=100, detrend_mode="none"))
+    power = estimate_power(fit, [0.0, 0.5, 1.0], test="whole_year")
+    assert np.isclose(power[0.0], 0.05) and power[0.0] < power[0.5] < power[1.0]
+    # The power formula, checked by drawing whole records from the fitted model.
+    _, _, se, df = E._whole_year_reference(fit, np.ones(12, bool), [12.0])
+    t = (rng.normal(size=100_000) + 0.5 / se) / np.sqrt(rng.chisquare(df, 100_000) / df)
+    assert np.isclose(np.mean(2 * E.student_t.sf(np.abs(t), df) <= 0.05), power[0.5], atol=0.01)
+    one_sided = estimate_power(fit, [0.5], test="whole_year", alternative="greater")
+    assert one_sided[0.5] > power[0.5]
+    with pytest.raises(ValueError, match="test must be"):
+        estimate_power(fit, [1.0], test="annual")
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-q"]))
