@@ -368,6 +368,7 @@ class TideFit:
                                      # dominate, so uniform shifts are harder to detect
     year_offsets: np.ndarray = field(default=None, repr=False)
     typical_counts: np.ndarray = field(default=None, repr=False)  # usual measurements per bin
+    loo_spread: np.ndarray = field(default=None, repr=False)  # (years, bins) leave-one-out spreads
     extreme_values: list = field(default_factory=list)  # [(year, bin, value, score)] to check
                                      # for errors, most extreme first; see _extreme_values
 
@@ -439,6 +440,27 @@ class SustainedResult:
 
 
 @dataclass
+class WholeYearResult:
+    """Was the period as a whole higher or lower than normal years? One number
+    per year, compared with its historical values by a Student-t prediction
+    interval. All values are in the fit's working units (natural logs for
+    detrend_mode="log_additive"), after allowing for any removed trend."""
+    p_value: float
+    difference: float                # weighted mean departure of the period, less that of
+                                     # the historical years
+    standard_error: float            # of a normal year's difference: year-to-year variation
+                                     # plus the uncertainty of the historical mean and trend
+    df: int
+
+    def interval(self, alpha: float = 0.05) -> tuple[float, float]:
+        """Two-sided 1 - alpha interval for the shift, allowing for ordinary
+        year-to-year variation. It excludes 0 exactly when the two-sided
+        p_value is below alpha."""
+        half = float(student_t.isf(alpha / 2, self.df)) * self.standard_error
+        return self.difference - half, self.difference + half
+
+
+@dataclass
 class TideResult:
     p_value: float                   # whole-period p-value
     test_statistic: float            # largest bin score (see alternative)
@@ -462,6 +484,7 @@ class TideResult:
     treatment_years: list = None     # calendar year(s) tested
     missing_bins: np.ndarray = None  # True where the treatment has no data
     seed: "int | None" = None        # the int seed passed as rng, if any
+    whole_year: "WholeYearResult | None" = None  # if whole_year=True was passed
 
 
 # ---------------------------------------------------------------------------
@@ -570,6 +593,21 @@ def _split_by_precision(dev: np.ndarray, spread: np.ndarray) -> tuple[np.ndarray
     return levels, within
 
 
+def _smooth_over_year(spread: np.ndarray) -> np.ndarray:
+    """Each bin's spread (last axis) replaced by the geometric mean over about
+    5 months around it, wrapping at the year's ends. One bin's own spread rests
+    on N values at most and is very uncertain; variability usually changes
+    gradually through the year."""
+    around = _bins_around(spread.shape[-1])
+    return np.exp(np.log(spread)[..., around].mean(axis=-1))
+
+
+def _bins_around(nb: int) -> np.ndarray:
+    """(nb, window) indices of the bins within about 2 months of each bin."""
+    reach = min(round(nb / 6), (nb - 1) // 2)
+    return (np.arange(nb)[:, None] + np.arange(-reach, reach + 1)) % nb
+
+
 def _extreme_values(dev: np.ndarray, spread: np.ndarray) -> list[tuple[int, int, float]]:
     """Cells (row, column, score) of the history so far from the rest that they
     may be errors. Only a prompt to check: nothing is removed or changed.
@@ -585,12 +623,9 @@ def _extreme_values(dev: np.ndarray, spread: np.ndarray) -> list[tuple[int, int,
     of year has, were set by simulation so that about 5% of ordinary records
     get a warning (tests/stress_study.py, section E)."""
     have = ~np.isnan(dev)
-    nb = dev.shape[1]
-    reach = min(round(nb / 6), (nb - 1) // 2)
-    neighbours = (np.arange(nb)[:, None] + np.arange(-reach, reach + 1)) % nb
-    score = dev / np.exp(np.log(spread)[:, neighbours].mean(axis=2))
+    score = dev / _smooth_over_year(spread)
     score = score - np.nanmedian(score, axis=1, keepdims=True)
-    n_local = have.sum(axis=0)[neighbours].mean(axis=1)
+    n_local = have.sum(axis=0)[_bins_around(dev.shape[1])].mean(axis=1)
     limit = student_t.isf(0.025 / have.sum(), 0.8 * (n_local - 1))
     found = [(int(y), int(b), float(score[y, b]))
              for y, b in np.argwhere(np.nan_to_num(np.abs(score)) > limit)]
@@ -753,7 +788,7 @@ def fit_historical(df: pd.DataFrame, date_col: str, value_col: str,
         date_col=date_col, value_col=value_col, median_curve_raw=median_curve_raw,
         between_year_var_frac=between_year_var_frac, year_offsets=year_offsets,
         typical_counts=typical_counts.reindex(bins).to_numpy(dtype="float64"),
-        extreme_values=extremes,
+        extreme_values=extremes, loo_spread=loo_spread,
     )
     if extremes:
         warnings.warn(
@@ -900,6 +935,51 @@ def _max_window_mean(values: np.ndarray, run_length: int) -> tuple[float, int]:
 
 
 # ---------------------------------------------------------------------------
+# Whole-year test
+# ---------------------------------------------------------------------------
+
+def _whole_year_reference(fit: TideFit, tested: np.ndarray, year_indices):
+    """What a normal period's level looks like over the `tested` bins (boolean):
+    (bin weights, mean, standard error of a new period's level, df).
+
+    A year's level is the mean of its departures from the seasonal medians,
+    each bin weighted by 1/spread, with spreads smoothed over neighbouring
+    months. For a historical year they are the leave-one-out ones. Both
+    matter: weights from each month's own spread, or from the year itself,
+    fitted the historical years too closely, and 6-11% of normal years were
+    flagged at a nominal 5%. 1/spread rather than 1/spread^2 because real
+    shifts are often larger in the more variable months."""
+    new_w = 1 / _smooth_over_year(fit.mad)[tested]
+    dev = (fit.historical_matrix - fit.median_curve)[:, tested]
+    have = ~np.isnan(dev)
+    use = have.any(axis=1)                       # years with any of the tested bins
+    w = np.where(have, 1 / _smooth_over_year(fit.loo_spread)[:, tested], 0.0)[use]
+    levels = np.sum(w * np.where(have, dev, 0.0)[use], axis=1) / w.sum(axis=1)
+    n, ddof = len(levels), 2 if fit.trend["applied"] else 1
+    sd = float(np.std(levels, ddof=ddof)) if n > ddof else 0.0
+    if not sd > 1e-12 * max(1.0, float(np.max(np.abs(fit.median_curve)))):
+        raise ValueError(
+            "The whole-year test cannot be computed: the historical years do not vary "
+            "in the tested bins, or too few of them have data there."
+        )
+    factor = 1 / len(year_indices) + 1 / n
+    if fit.trend["applied"]:
+        x = fit.year_offsets[use]
+        factor += (float(np.mean(year_indices)) - x.mean()) ** 2 / float(np.sum((x - x.mean()) ** 2))
+    return new_w / new_w.sum(), float(levels.mean()), sd * float(np.sqrt(factor)), n - ddof
+
+
+def _whole_year_test(fit: TideFit, curve: np.ndarray, year_indices, alternative: str) -> WholeYearResult:
+    """`curve`: the period's detrended bin values, NaN where not tested."""
+    tested = ~np.isnan(curve)
+    w, mean, se, df = _whole_year_reference(fit, tested, year_indices)
+    difference = float(np.sum(w * (curve - fit.median_curve)[tested])) - mean
+    t = float(_directional(np.array(difference / se), alternative))
+    p = float(student_t.sf(t, df)) * (2 if alternative == "two-sided" else 1)
+    return WholeYearResult(p_value=p, difference=difference, standard_error=se, df=int(df))
+
+
+# ---------------------------------------------------------------------------
 # test_treatment
 # ---------------------------------------------------------------------------
 
@@ -908,7 +988,7 @@ def test_treatment(fit: TideFit, treatment_df: pd.DataFrame,
                    mode: str = "prediction",
                    run_lengths: "list[int] | None" = None,
                    alternative: str = "two-sided",
-                   rng=None) -> TideResult:
+                   rng=None, whole_year: bool = False) -> TideResult:
     """Steps 9-11: test one treatment period against the historical fit.
 
     mode="prediction" (default): exactly one calendar year of data (a part
@@ -923,6 +1003,10 @@ def test_treatment(fit: TideFit, treatment_df: pd.DataFrame,
     treatment_year_index: where on the trend line the period sits. Default:
       read from the data's own dates. Only override if the dates are not
       the real ones; overriding is not allowed in confidence mode.
+    whole_year: also test whether the period as a whole was higher or lower
+      than normal (result.whole_year). Far more sensitive than the main test
+      to a modest shift of all months, and blind to which months changed.
+      Decide in advance which of the two you will report.
     rng: None (fresh randomness), an int seed, or a numpy Generator. Pass a
       seed for anything you report; the p-value is a Monte Carlo estimate.
     """
@@ -1098,6 +1182,7 @@ def test_treatment(fit: TideFit, treatment_df: pd.DataFrame,
         treatment_curve=treatment_curve, bins=fit.bins, n_reference=B,
         null_max_stats=null_max, treatment_year_index=x0,
         treatment_years=years, missing_bins=missing, seed=seed,
+        whole_year=_whole_year_test(fit, curve, year_indices, alternative) if whole_year else None,
     )
 
 

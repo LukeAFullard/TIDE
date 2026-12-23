@@ -54,6 +54,14 @@ def summarize(fit: TideFit, result: TideResult, alpha: float = 0.05) -> str:
         + (", after allowing for the historical trend)" if fit.trend["applied"] else ")")
         + "."
     )
+    if result.whole_year is not None:
+        w = result.whole_year
+        lo, hi = w.interval(alpha)
+        found = ("YES: the period as a whole was outside the normal range"
+                 if _le(w.p_value, alpha) else "NO: no shift of the period as a whole was detected")
+        unit = "natural-log units, 0.1 is about +10%" if fit.trend["log_space"] else f"units of {fit.value_col!r}"
+        out.append(f"Whole-year test (a separate question): {found} at alpha={alpha} (p = {w.p_value:.4g}). "
+                   f"Shift {w.difference:+.4g}, two-sided {1 - alpha:.0%} interval {lo:+.4g} to {hi:+.4g} ({unit}).")
     if result.missing_bins.any():
         out.append(f"Not tested (no data): {_bin_names(fit, fit.bins[result.missing_bins])}.")
 
@@ -61,6 +69,9 @@ def summarize(fit: TideFit, result: TideResult, alpha: float = 0.05) -> str:
     if not sig:
         notes.append("Not significant means no difference was detected, not that none "
                      "exists; check estimate_power for the size of change this record can detect.")
+    if result.whole_year is not None:
+        notes.append("Two tests were run. Report the one chosen before looking at the data; "
+                     "picking whichever is significant raises the false-alarm rate.")
     if fit.trend["applied"]:
         unit = "log units" if fit.trend["log_space"] else f"{fit.value_col}"
         notes.append(f"A historical trend of {fit.trend['slope_per_year']:+.3g} {unit}/year was "

@@ -1,5 +1,5 @@
 {
-  "tide_lite_version": "0.6.0",
+  "tide_lite_version": "0.7.0",
   "alpha_total": 0.05,
   "n_years_horizon": 10,
   "alternative": "two-sided",

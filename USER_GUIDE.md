@@ -181,6 +181,25 @@ To test the **average of several years** (e.g. "were 2021–2023 as a
 whole unusual?"): `test_treatment(fit, df_2021_to_2023, mode="confidence", rng=42)`.
 A month missing in any of those years is left out.
 
+**The whole year.** "Was the year as a whole high or low, whichever months
+caused it?":
+
+```python
+result = test_treatment(fit, df_2024, whole_year=True, rng=42)
+result.whole_year.p_value, result.whole_year.difference
+result.whole_year.interval(0.05)        # 95% interval for the shift
+```
+
+Use it when you expect a change spread over all months, such as a new
+discharge that runs all year. It is far more sensitive to that than the
+main test, and poor at finding a change in one month. If your data cover
+part of a year, it compares the same months of past years. `summarize`
+shows it on its own line. **Decide before looking at the data which of the
+two answers your question, and report that one**: picking whichever is
+significant raises the false-alarm rate to 5–16%. Where high and low years
+come in runs, expect up to 10% false alarms at a stated 5%
+(`METHODS.md` section 4).
+
 **Sustained departure.** "Was there a run of 3 months that was
 consistently high (or low)?":
 
@@ -252,6 +271,7 @@ prefer a shorter horizon.
 from tide_lite import estimate_power, sensitivity_grid
 estimate_power(fit, effect_sizes=[0.5, 1, 2], rng=1)
 # e.g. {0.5: 0.17, 1.0: 0.5, 2.0: 0.98}: share of changed years detected
+estimate_power(fit, effect_sizes=[0.5, 1, 2], test="whole_year")   # for whole_year=True
 sensitivity_grid(history, df_2024, "date", "value", TideConfig(),
                  {"bin_days": [30, 7], "detrend_mode": ["log_additive"]}, rng=42)
 ```
@@ -272,7 +292,7 @@ differences come from the setting alone. Watch `n_historical_years` and
 | `fit.bins_dropped` | Were any months left out? |
 | `fit.extreme_values` | Historical values to check for errors: (year, bin, value, score), most extreme first. |
 | `fit.trend` | `applied`, `slope_per_year` (log units if `log_space`), `mk_p`. If a trend was removed, the test projects it to the tested year. |
-| `fit.between_year_var_frac` | Share of normal variation that is whole-year shifts. Above about 0.5: a change affecting the whole year is hard to detect, because it looks like a wet or dry year. |
+| `fit.between_year_var_frac` | Share of normal variation that is whole-year shifts. Above about 0.5: a change affecting the whole year is hard to detect with any test here, because it looks like a wet or dry year. |
 | `fit.fingerprint()` | Identifies the settings and binned history behind the fit; record it. |
 
 ### The result

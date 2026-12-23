@@ -16,10 +16,11 @@ import warnings
 
 import numpy as np
 import pandas as pd
+from scipy.stats import nct, t as student_t
 
 from .engine import (
     TideFit, TideConfig, fit_historical, test_treatment,
-    _null_scores, _directional, _resolve_rng, _le, _VALID_ALTERNATIVES,
+    _null_scores, _directional, _whole_year_reference, _resolve_rng, _le, _VALID_ALTERNATIVES,
 )
 
 
@@ -41,7 +42,7 @@ def simulate_synthetic_curve(fit: TideFit, effect_shift: float = 0.0,
 
 def estimate_power(fit: TideFit, effect_sizes, alpha: float = 0.05,
                    n_simulations: int = 500, n_treatment_years: int = 1,
-                   alternative: str = "two-sided", rng=None) -> dict:
+                   alternative: str = "two-sided", rng=None, test: str = "months") -> dict:
     """Share of simulated periods flagged (p <= alpha) at each effect size.
     Returns {effect_size: detection_rate}.
 
@@ -54,11 +55,24 @@ def estimate_power(fit: TideFit, effect_sizes, alpha: float = 0.05,
     (that is not a calibration check; see METHODS.md section 4). Real
     changes are rarely perfectly uniform, so treat a size this calls
     marginal as not reliably detectable.
+
+    test="months" is the main test; test="whole_year" is the one that
+    test_treatment(..., whole_year=True) adds, for a complete year. Its power
+    is computed exactly (non-central t), without simulation.
     """
+    if test not in ("months", "whole_year"):
+        raise ValueError(f"test must be 'months' or 'whole_year', got {test!r}.")
     if alternative not in _VALID_ALTERNATIVES:
         raise ValueError(f"alternative must be one of {sorted(_VALID_ALTERNATIVES)}.")
     rng = _resolve_rng(rng)
     idx = [_next_year_index(fit)] * n_treatment_years
+    if test == "whole_year":
+        _, _, se, df = _whole_year_reference(fit, np.ones(len(fit.bins), dtype=bool), idx)
+        crit = student_t.isf(alpha / (2 if alternative == "two-sided" else 1), df)
+        def power(effect):
+            up, down = nct.sf(crit, df, effect / se), nct.sf(crit, df, -effect / se)
+            return {"two-sided": up + down, "greater": up, "less": down}[alternative]
+        return {float(e): float(power(e)) for e in effect_sizes}
     B = fit.config.n_bootstrap
     null_max = _directional(_null_scores(fit, B, rng, idx), alternative).max(axis=1)
     power_curve = {}

@@ -1,9 +1,9 @@
-__version__ = "0.6.0"
+__version__ = "0.7.0"
 
 from .engine import (
     TideConfig, TideFit, TideResult, fit_historical, test_treatment, get_envelope,
     mann_kendall_test, sens_slope, to_day_of_year, assign_bins, n_bins_for,
-    holm_bonferroni, bin_significant, critical_value, significance_band, SustainedResult,
+    holm_bonferroni, bin_significant, critical_value, significance_band, SustainedResult, WholeYearResult,
     DepartureRecovery, estimate_departure_recovery,
 )
 from .controllers import (
@@ -21,6 +21,7 @@ __all__ = [
     "TideConfig", "TideFit", "TideResult", "fit_historical", "test_treatment", "get_envelope",
     "mann_kendall_test", "sens_slope", "to_day_of_year", "assign_bins", "n_bins_for",
     "holm_bonferroni", "bin_significant", "critical_value", "significance_band", "SustainedResult",
+    "WholeYearResult",
     "DepartureRecovery", "estimate_departure_recovery",
     "SequentialEvent", "SequentialResultRow", "sequential_test",
     "CumulativeWindow", "CumulativeResultRow", "cumulative_test",

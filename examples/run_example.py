@@ -87,6 +87,11 @@ print()
 print(f"Months flagged: {fit.bins[bin_significant(result, 0.05)].tolist()}")
 print(f"Sustained 3-month departure: p={result.sustained[3].p_value:.4f}, "
       f"months {result.sustained[3].window_bins.tolist()}")
+# A separate question: was the year as a whole high or low? In a real study,
+# choose this or the main test before looking at the data.
+whole = test_treatment(fit, treatment_2021, whole_year=True, rng=42).whole_year
+print(f"2021 as a whole: p={whole.p_value:.4f}, shift {whole.difference:+.2f}, "
+      f"95% interval {whole.interval()[0]:+.2f} to {whole.interval()[1]:+.2f}")
 departure = estimate_departure_recovery(result, run_length=3)
 print(f"Departure (descriptive): months {departure.departure_start_bin}-"
       f"{departure.departure_end_bin}, recovered={departure.recovered}\n")
