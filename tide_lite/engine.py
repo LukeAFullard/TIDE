@@ -78,8 +78,10 @@ simulation study is in tests/calibration_study.py):
 - Max statistic + single-step max-T (steps 10-11). One number for the whole
   period, with no multiple-comparisons inflation across bins, and it makes
   the per-bin flags and the plot agree with the p-value by construction.
-- Median/MAD (step 5). Robust to skew and outliers typical of concentration
-  data; the 1.4826 factor only puts MAD on a standard-deviation scale.
+- Median/MAD (step 5). One odd year barely moves a bin's own level or
+  spread; the 1.4826 factor only puts MAD on a standard-deviation scale. The
+  annual level (step 7) is a plain mean, so the test as a whole is less
+  robust: see METHODS.md section 5.
 
 Components and references: Mann (1945), Kendall (1975), Sen (1968) for the
 trend; Kunsch (1989) and Politis & Romano (1992) for block bootstrap, with
@@ -355,9 +357,24 @@ class TideFit:
         return int(calendar_year) - self.first_year
 
     def fingerprint(self) -> str:
-        """Short hash of the settings, years and fitted baseline. Two fits
-        with the same fingerprint give the same null for the same seed.
-        Record it with a result; MonitoringSeries checks it on reload."""
+        """Short hash of the settings and of every binned historical value the
+        fit used. Two fits with the same fingerprint give the same result for
+        the same tested period and seed. Record it with a result;
+        MonitoringSeries checks it on reload."""
+        def rounded(a):
+            return (np.round(a, 9) + 0.0).tolist()      # + 0.0 turns -0.0 into 0.0
+        payload = {
+            "summary": self._fingerprint_before_0_4_1(),
+            "values": rounded(self.historical_matrix),
+            "trend_applied": bool(self.trend["applied"]),
+            "typical_counts": rounded(self.typical_counts),
+        }
+        return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:16]
+
+    def _fingerprint_before_0_4_1(self) -> str:
+        """The fingerprint 0.4.0 and earlier saved. It covers only each bin's
+        median and spread, so a changed value that moves neither goes unseen
+        although it changes the null. Kept to recognise saved monitoring state."""
         payload = {
             "config": {k: str(v) for k, v in asdict(self.config).items()},
             "years": [int(y) for y in self.years_used],
@@ -432,6 +449,13 @@ def _bin_and_pivot(df, date_col, value_col, bin_days, agg, with_counts=False):
             f"numbers first, the same way for every year (for example the "
             f"detection limit, or half of it). Dropping them silently would bias "
             f"the record upwards."
+        )
+    infinite = np.isinf(vals.to_numpy(dtype="float64", na_value=np.nan))
+    if infinite.any():
+        raise ValueError(
+            f"{int(infinite.sum())} value(s) in {value_col!r} are infinite (often a "
+            f"division by zero earlier in the data's preparation). Correct or remove "
+            f"them first: one infinite value makes the whole comparison meaningless."
         )
     d[value_col] = vals
     dates = pd.to_datetime(d[date_col])
@@ -540,6 +564,12 @@ def fit_historical(df: pd.DataFrame, date_col: str, value_col: str,
     pivot = pivot.drop(columns=thin)
     if pivot.shape[1] == 0:
         raise ValueError("No bin has at least 3 years of historical data.")
+    # A year can be left with nothing when its only bins were just dropped. It
+    # has no annual level, and one undefined level makes the whole null undefined.
+    # (Every remaining bin still has >= 3 years, so at least 3 years remain.)
+    empty = pivot.isna().all(axis=1)
+    years_dropped += [(int(y), "no data in the remaining bins") for y in pivot.index[empty]]
+    pivot = pivot.loc[~empty]
     if bins_dropped:
         warnings.warn(
             f"Bins left out of the analysis (too little historical data): "
@@ -914,6 +944,13 @@ def test_treatment(fit: TideFit, treatment_df: pd.DataFrame,
     B = config.n_bootstrap
     T = float(np.nanmax(obs_s))
     null_max = np.nanmax(null_s, axis=1)
+    if not (np.isfinite(T) and np.isfinite(null_max).all()):
+        # A NaN never counts as ">= T", so it would silently give the smallest
+        # possible p-value: a confident YES out of a failed calculation.
+        raise ValueError(
+            "The test could not be computed: some scores are not finite numbers. "
+            "Check the data for extreme or invalid values."
+        )
     p_value = (np.sum(null_max >= T) + 1) / (B + 1)
     with np.errstate(invalid="ignore"):
         bin_p_adjusted = (np.sum(null_max[:, None] >= obs_s[None, :], axis=0) + 1) / (B + 1)

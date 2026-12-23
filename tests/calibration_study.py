@@ -18,6 +18,10 @@ standard deviation year_sd. For scale: the typical year-to-year wobble of
 one month's median from the day-to-day noise alone is WOBBLE = 0.37 (SD,
 measured), so year_sd=0.5 (about 1.35 x WOBBLE) is a moderate and
 year_sd=1.2 (about 3.2 x WOBBLE) a dominant whole-year effect.
+
+What this site is NOT: its monthly medians are nearly independent of each
+other, about equally variable and close to symmetric, also with log=True
+(skewness about 0.2). stress_study.py covers data that are less tidy.
 """
 
 import argparse
@@ -150,7 +154,7 @@ def main():
         print("\nC. Other settings and data shapes (year_sd=0.5, 10 and 20 years)")
         cases = {
             "real trend 0.05/yr, next year": ({"year_sd": 0.5, "trend": 0.05, "next_year_only": True}, {}, {}, 0),
-            "log_additive, skewed data": ({"year_sd": 0.5, "log": True}, {"detrend_mode": "log_additive"}, {}, 0),
+            "log_additive, proportional noise": ({"year_sd": 0.5, "log": True}, {"detrend_mode": "log_additive"}, {}, 0),
             "monthly grab samples": ({"year_sd": 0.5, "grab": True}, {}, {}, 0),
             "part year (Jan-Jun only)": ({"year_sd": 0.5, "treat_months": 6}, {}, {}, 0),
             "weekly bins (bin_days=7)": ({"year_sd": 0.5}, {"bin_days": 7}, {}, 0),

@@ -1,0 +1,218 @@
+"""
+Stress study: how does the test behave on data LESS tidy than the simulated
+site in calibration_study.py? This is the evidence behind the "Harder
+conditions" tables in METHODS.md section 4. Not part of the pytest suite:
+
+    python tests/stress_study.py             # all sections, ~2 min on 4 cores
+    python tests/stress_study.py --only B    # one section
+
+calibration_study.py simulates daily data whose monthly medians are nearly
+independent, equally variable and close to symmetric. Here one value per
+month is simulated directly, so each of those can be changed. Everything is
+in units of SD: one month's own year-to-year standard deviation.
+
+For speed, each simulated history is fitted once, its null is drawn once
+and many fresh normal "next years" are scored against it. check_harness()
+confirms this gives exactly the p-values test_treatment gives.
+"""
+
+import argparse
+import os
+import sys
+import time
+import warnings
+import zlib
+from multiprocessing import Pool
+
+import numpy as np
+import pandas as pd
+from scipy.stats import t as student_t
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from tide_lite import TideConfig, fit_historical, test_treatment  # noqa: E402
+from tide_lite.engine import _null_scores, _window_scores  # noqa: E402
+
+SEASON = 20 + 5 * np.sin(2 * np.pi * (np.arange(12) - 2) / 12)
+ALPHA = 0.05 * (1 + 1e-9)
+MODERATE = 1.35          # SD of a moderate whole-year shift, as in METHODS.md
+QUIET = 6                # July: the least variable month when `ratio` > 1
+
+
+def month_sd(ratio):
+    """Monthly SDs whose largest is `ratio` times the smallest (geometric mean 1)."""
+    return np.exp(np.log(ratio) / 2 * np.cos(2 * np.pi * np.arange(12) / 12))
+
+
+def to_df(matrix, first_year=2000):
+    rows = [(pd.Timestamp(first_year + i, m + 1, 15), v)
+            for i, row in enumerate(matrix) for m, v in enumerate(row)]
+    return pd.DataFrame(rows, columns=["date", "value"]).dropna()
+
+
+def ar1(rng, n, k, rho):
+    """A path of n steps, then k independent continuations one step long."""
+    s = np.sqrt(1 - rho ** 2)
+    path = [rng.normal()]
+    for _ in range(n - 1):
+        path.append(rho * path[-1] + s * rng.normal())
+    return np.array(path), rho * path[-1] + s * rng.normal(size=k)
+
+
+def simulate(rng, n, k, year_sd=0.0, year_rho=0.0, month_rho=0.0, ratio=1.0, t3=False,
+             log_sd=None, round_to=None, censor=None, outlier=None):
+    """History (n, 12) and k independent versions of the following year (k, 12)."""
+    if month_rho:                      # persistence from month to month, across years
+        path, first = ar1(rng, 12 * n, k, month_rho)
+        hist, new = path.reshape(n, 12), np.empty((k, 12))
+        new[:, 0] = first
+        for m in range(1, 12):
+            new[:, m] = month_rho * new[:, m - 1] + np.sqrt(1 - month_rho ** 2) * rng.normal(size=k)
+    elif t3:
+        hist, new = (rng.standard_t(3, (r, 12)) / np.sqrt(3) for r in (n, k))
+    else:
+        hist, new = rng.normal(size=(n, 12)), rng.normal(size=(k, 12))
+    level_h, level_n = ar1(rng, n, k, year_rho)
+    hist = hist * month_sd(ratio) + year_sd * level_h[:, None]
+    new = new * month_sd(ratio) + year_sd * level_n[:, None]
+    if log_sd:
+        hist, new = (SEASON / 5 * np.exp(log_sd * x) for x in (hist, new))
+    else:
+        hist, new = SEASON + hist, SEASON + new
+    if censor:                         # non-detects reported as half the detection limit
+        limit = np.quantile(hist, censor)
+        hist, new = (np.where(x < limit, limit / 2, x) for x in (hist, new))
+    if round_to:
+        hist, new = (np.round(x / round_to) * round_to for x in (hist, new))
+    if outlier:
+        hist.flat[rng.integers(hist.size)] += outlier
+    return hist, new
+
+
+def p_values(fit, years, offset, rng):
+    """(main, sustained-3) p-values of each row of `years`, one shared null."""
+    work = np.log(years) if fit.trend["log_space"] else years
+    if fit.trend["applied"]:
+        work = work - fit.trend["slope_per_year"] * offset
+    z = (work[:, fit.bins - 1] - fit.median_curve) / fit.mad
+    B = fit.config.n_bootstrap
+    null = _null_scores(fit, B, rng, [float(offset)])
+    out = []
+    for obs, ref in ((np.abs(z).max(1), np.abs(null).max(1)),
+                     tuple(_window_scores(x, 3, "two-sided", fit.bins).max(1) for x in (z, null))):
+        out.append((B - np.searchsorted(np.sort(ref), obs, "left") + 1) / (B + 1))
+    return out
+
+
+def check_harness():
+    for seed in range(4):
+        hist, new = simulate(np.random.default_rng(seed), 15, 3, year_sd=MODERATE)
+        hist = hist + 0.2 * (seed % 2) * np.arange(15)[:, None]
+        fit = fit_historical(to_df(hist), "date", "value")
+        main, sustained = p_values(fit, new, 15, np.random.default_rng(9))
+        for row, p, ps in zip(new, main, sustained):
+            r = test_treatment(fit, to_df(row[None], 2015), run_lengths=[3], rng=9)
+            assert np.isclose(p, r.p_value) and np.isclose(ps, r.sustained[3].p_value)
+
+
+def one_history(args):
+    seed, n, kw, cfg, effect = args
+    warnings.simplefilter("ignore")
+    rng = np.random.default_rng(seed)
+    hist, new = simulate(rng, n, 200, **kw)
+    new = new + effect
+    fit = fit_historical(to_df(hist), "date", "value", TideConfig(**cfg))
+    main, sustained = p_values(fit, new, n, rng)
+    # Comparison: Student-t prediction interval for the mean of the year.
+    typical = np.median(hist, axis=0)
+    past, now = (hist - typical).mean(1), (new - typical).mean(1)
+    t = np.abs(now - past.mean()) / (past.std(ddof=1) * np.sqrt(1 + 1 / n))
+    return [np.mean(main <= ALPHA), np.mean(main <= 0.01 * (1 + 1e-9)), np.mean(sustained <= ALPHA),
+            np.mean((main <= ALPHA) | (sustained <= ALPHA)),
+            np.mean(2 * student_t.sf(t, n - 1) <= 0.05)]
+
+
+def one_monitoring_history(args):
+    """Share of 20 series, each `horizon` normal years, with at least one flag."""
+    seed, n, horizon, year_sd = args
+    warnings.simplefilter("ignore")
+    rng = np.random.default_rng(seed)
+    hist, _ = simulate(rng, n, 1, year_sd=year_sd)
+    fit = fit_historical(to_df(hist), "date", "value", TideConfig(n_bootstrap=4000))
+    flagged = np.zeros(20, dtype=bool)
+    for j in range(horizon):
+        _, new = simulate(rng, 2, 20, year_sd=year_sd)
+        flagged |= p_values(fit, new, n + j, rng)[0] <= 0.05 / horizon * (1 + 1e-9)
+    return flagged.mean()
+
+
+def seed_for(*key):
+    return zlib.crc32(repr(key).encode()) * 10_000
+
+
+def table(pool, cases, n_fits, columns):
+    for name, kw, cfg, effect in cases:
+        cells = []
+        for n in (10, 20):
+            base = seed_for(name, n)
+            x = np.array(pool.map(one_history, [(base + s, n, kw, cfg, effect) for s in range(n_fits)],
+                                  chunksize=10))
+            se = x[:, 0].std(ddof=1) / np.sqrt(n_fits)
+            cells.append(" ".join(f"{x[:, c].mean():6.3f}" for c in columns) + f"  (SE {se:.3f})")
+        print(f"   {name:40s} " + "  |  ".join(cells), flush=True)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--only", default="ABC", help="sections to run, e.g. --only B")
+    args = ap.parse_args()
+    t0 = time.time()
+    check_harness()
+    log = {"detrend_mode": "log_additive"}
+    quiet = np.zeros(12)
+    with Pool(min(4, os.cpu_count() or 1)) as pool:
+        if "A" in args.only:
+            print("A. False alarms, 400 histories x 200 normal years per cell; 10 years | 20 years")
+            print("   columns: main test at 5%, at 1%, sustained (3) at 5%, EITHER at 5%")
+            table(pool, [
+                ("tidy data", {}, {}, 0),
+                ("tidy data, moderate year shifts", {"year_sd": MODERATE}, {}, 0),
+                ("month-to-month correlation 0.8", {"month_rho": 0.8}, {}, 0),
+                ("year shifts, correlation 0.5", {"year_sd": MODERATE, "year_rho": 0.5}, {}, 0),
+                ("year shifts, correlation 0.7", {"year_sd": MODERATE, "year_rho": 0.7}, {}, 0),
+                ("monthly spread varies 5x", {"ratio": 5}, {}, 0),
+                ("monthly spread varies 10x", {"ratio": 10}, {}, 0),
+                ("heavy-tailed months (t3)", {"t3": True}, {}, 0),
+                ("log-normal (log SD 0.5), additive", {"log_sd": 0.5}, {}, 0),
+                ("log-normal (log SD 1), additive", {"log_sd": 1.0}, {}, 0),
+                ("log-normal (log SD 1), log_additive", {"log_sd": 1.0}, log, 0),
+                ("40% non-detects, additive", {"log_sd": 0.5, "censor": 0.4}, {}, 0),
+                ("rounded to 0.25 SD", {"round_to": 0.25}, {}, 0),
+                ("rounded to 0.5 SD", {"round_to": 0.5}, {}, 0),
+                ("rounded to 1 SD", {"round_to": 1.0}, {}, 0),
+            ], 400, (0, 1, 2, 3))
+        if "B" in args.only:
+            print("\nB. Power at 5%, 200 histories x 200 changed years per cell; 10 years | 20 years")
+            print("   columns: main test, sustained (3), Student-t on the annual mean")
+            cases = [(f"whole year +{e} SD, {'moderate' if y else 'no'} year shifts",
+                      {"year_sd": y}, {}, e) for e in (2, 4) for y in (0.0, MODERATE)]
+            cases += [(f"whole year +4 SD, one +{o} SD outlier", {"outlier": o}, {}, 4) for o in (5, 8, 15)]
+            for ratio in (1, 5, 10):
+                effect = quiet.copy()
+                effect[QUIET] = 4 * month_sd(ratio)[QUIET]
+                cases.append((f"July +4 of its SD, spread varies {ratio}x", {"ratio": ratio}, {}, effect))
+            table(pool, cases, 200, (0, 2, 4))
+        if "C" in args.only:
+            print("\nC. MonitoringSeries: chance of EVER flagging a normal year, 5% budget, n_bootstrap=4000")
+            for horizon in (10, 20):
+                for n in (20, 40):
+                    for y in (0.0, MODERATE):
+                        base = seed_for("monitor", horizon, n, y)
+                        x = np.array(pool.map(one_monitoring_history,
+                                              [(base + s, n, horizon, y) for s in range(200)], chunksize=5))
+                        print(f"   horizon {horizon}, {n} years of history, year_sd={y:4.2f}:  {x.mean():.3f}"
+                              f"  (SE {x.std(ddof=1) / np.sqrt(len(x)):.3f})", flush=True)
+    print(f"\n({time.time() - t0:.0f} s)")
+
+
+if __name__ == "__main__":
+    main()

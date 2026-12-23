@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.4.1
+
+Two defects fixed and the documentation corrected after a further audit.
+**The method is unchanged**: valid data gives the same p-values as 0.4.0.
+
+### Defects fixed (each has a regression test)
+
+- **Invalid numbers could produce a confident YES.** One infinite value in
+  the history, or a historical year left with no usable bins (possible only
+  with a high `max_missing_frac`), made the null undefined, and a normal
+  year was then reported at the smallest possible p-value. Infinite values
+  are now refused, such a year is dropped and reported, and an undefined
+  null raises an error.
+- **The fit fingerprint missed some changes to the data.** It covered only
+  each bin's median and spread, so a historical value that moved neither
+  could change the p-value unseen. It now covers every binned value.
+  Fingerprints therefore differ from those printed by 0.4.0. Monitoring
+  state saved by earlier versions still loads, with a warning, and gets the
+  new fingerprint when saved again.
+
+### Documentation
+
+- New `tests/stress_study.py` measures error rates and power on data less
+  tidy than the calibration study's: skew, rounding, unequal months,
+  outliers, persistence. Results are in `METHODS.md` section 4, with new
+  entries in sections 3 and 5.
+- Corrected claims: the calibration study's "skewed" case was barely
+  skewed; the test as a whole is not robust to outliers; the false-alarm
+  rate at a stated 1% can reach about 7%, not 3%, on skewed or rounded
+  data; monitoring over the default 20-year horizon, not measured before,
+  can reach about 15% for a 5% budget.
+
 ## 0.4.0
 
 A further independent audit re-ran the calibration study and tested each

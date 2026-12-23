@@ -501,5 +501,93 @@ def test_denser_treatment_sampling_than_history_warns():
     assert any("more than twice the usual number" in str(x.message) for x in w)
 
 
+# ---------------------------------------------------------------------------
+# Invalid numbers and the fingerprint (0.4.1)
+# ---------------------------------------------------------------------------
+
+def _monthly(matrix, first_year=2000):
+    """One value per month from a (years, 12) array; NaN = not sampled."""
+    rows = [(pd.Timestamp(first_year + i, m + 1, 15), v)
+            for i, row in enumerate(matrix) for m, v in enumerate(row)]
+    return pd.DataFrame(rows, columns=["date", "value"]).dropna()
+
+
+@pytest.mark.parametrize("bad", [np.inf, -np.inf])
+def test_infinite_values_raise(bad):
+    """One infinite value in the history made the null NaN, and an ordinary
+    year was then reported at the smallest possible p-value."""
+    rng = np.random.default_rng(40)
+    hist, year = 10 + rng.normal(size=(15, 12)), 10 + rng.normal(size=(1, 12))
+    fit = fit_historical(_monthly(hist), "date", "value", TideConfig(n_bootstrap=200))
+    hist[3, 2] = bad
+    with pytest.raises(ValueError, match="infinite"):
+        fit_historical(_monthly(hist), "date", "value", TideConfig(n_bootstrap=200))
+    year[0, 2] = bad
+    with pytest.raises(ValueError, match="infinite"):
+        test_treatment(fit, _monthly(year, 2015), rng=1)
+
+
+def test_year_left_without_bins_is_dropped():
+    """A year whose only month was dropped from the fit stayed in with an
+    undefined annual level: the null was NaN and p the smallest possible."""
+    rng = np.random.default_rng(41)
+    hist, year = 10 + rng.normal(size=(15, 12)), 10 + rng.normal(size=(1, 12))
+    hist[:, 1] = np.nan
+    hist[3] = np.nan
+    hist[3:5, 1] = 5.0                      # February: 2 years only, all that 2003 has
+    config = TideConfig(n_bootstrap=200, max_missing_frac=0.95)
+    fit = fit_historical(_monthly(hist), "date", "value", config)
+    assert 2003 not in fit.years_used
+    assert (2003, "no data in the remaining bins") in fit.years_dropped
+    p = test_treatment(fit, _monthly(year, 2015), rng=1).p_value
+    reference = _monthly(hist)
+    reference = reference[reference["date"].dt.year != 2003]
+    same = fit_historical(reference, "date", "value", config)
+    assert p == test_treatment(same, _monthly(year, 2015), rng=1).p_value
+
+
+def test_an_undefined_null_is_never_a_small_p_value():
+    fit, rng = make_fit(seed=42, n_years=12, n_bootstrap=200)
+    fit.level_sd = float("nan")
+    with pytest.raises(ValueError, match="could not be computed"):
+        test_treatment(fit, make_year(rng, next_year(fit)), rng=1)
+
+
+def _fits_differing_in_one_extreme():
+    rng = np.random.default_rng(43)
+    hist = 10 + rng.normal(size=(20, 12))
+    changed = hist.copy()
+    changed[np.argmax(hist[:, 4]), 4] += 30       # moves neither median nor MAD
+    config = TideConfig(detrend_mode="none")
+    return [fit_historical(_monthly(h), "date", "value", config) for h in (hist, changed)]
+
+
+def test_fingerprint_sees_every_historical_value():
+    """The fingerprint hashed only medians and MADs, so making an extreme
+    value more extreme left it unchanged although the null changed."""
+    a, b = _fits_differing_in_one_extreme()
+    assert np.array_equal(a.median_curve, b.median_curve) and np.array_equal(a.mad, b.mad)
+    assert a.level_sd != b.level_sd
+    assert a.fingerprint() != b.fingerprint()
+    assert a.fingerprint() == _fits_differing_in_one_extreme()[0].fingerprint()
+
+
+def test_monitoring_state_from_0_4_0_still_loads():
+    """0.4.0 saved the older fingerprint. Nothing about the test changed, so
+    that state must load (with a warning) and be upgraded when saved."""
+    fit, changed = _fits_differing_in_one_extreme()
+    state = MonitoringSeries(fit, n_years_horizon=5).to_dict()
+    old = {**state, "tide_lite_version": "0.4.0",
+           "fit_fingerprint": fit._fingerprint_before_0_4_1()}
+    with pytest.warns(UserWarning, match="saved by tide_lite 0.4.0 or earlier"):
+        series = MonitoringSeries.from_dict(fit, old)
+    assert series.to_dict()["fit_fingerprint"] == fit.fingerprint()
+    with pytest.raises(ValueError, match="different historical fit"):
+        MonitoringSeries.from_dict(changed, state)
+    # The older fingerprint is only accepted from versions that wrote it.
+    with pytest.raises(ValueError, match="different historical fit"):
+        MonitoringSeries.from_dict(fit, {**old, "tide_lite_version": "0.4.1"})
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-q"]))

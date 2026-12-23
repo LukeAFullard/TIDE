@@ -1,9 +1,9 @@
 {
-  "tide_lite_version": "0.4.0",
+  "tide_lite_version": "0.4.1",
   "alpha_total": 0.05,
   "n_years_horizon": 10,
   "alternative": "two-sided",
-  "fit_fingerprint": "24374d023689133c",
+  "fit_fingerprint": "6c020442c7677e57",
   "checks": [
     {
       "check_number": 1,

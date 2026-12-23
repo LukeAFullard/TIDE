@@ -14,9 +14,9 @@ future data is needed to know today's threshold.
 
 The catch is the "if": each check is tested far out in the tail of the
 null distribution (0.0025 for alpha_total=0.05 over 20 years), and a null
-built from N historical years is least accurate there. Measured over a
-10-check horizon with a 5% budget, the chance of ever flagging a normal
-year was up to 12% with 10 years of history and 5-10% with 20-40 years
+built from N historical years is least accurate there. Measured with a
+5% budget and 20-40 years of history, the chance of ever flagging a normal
+year was 4-12% over a 10-check horizon and 4-15% over the default 20
 (METHODS.md section 4). Use 20+ years and n_bootstrap >= 4000, and treat
 the budget as approximate.
 
@@ -52,12 +52,12 @@ class MonitoringCheck:
     calendar_year: "int | None" = None
 
 
-def _before_0_4(version) -> bool:
-    """True for state saved before 0.4.0 (which did not record a version)."""
+def _saved_before(version, release: tuple) -> bool:
+    """True for state saved by a version older than `release`, e.g. (0, 4, 1).
+    State saved before 0.4.0 did not record a version."""
     if version is None:
         return True
-    major, minor = (int(x) for x in str(version).split(".")[:2])
-    return (major, minor) < (0, 4)
+    return tuple(int(x) for x in str(version).split(".")[:3]) < release
 
 
 class MonitoringSeries:
@@ -97,7 +97,7 @@ class MonitoringSeries:
                 f"Its per-check threshold ({self.alpha_per_check:.4f}) is far into the "
                 f"tail of the null, which a short record cannot pin down: in simulation "
                 f"a 5% budget over 10 checks ran at up to 12% with 10 years of history "
-                f"(up to about 10% with 20-40). Use 20+ years and treat the budget as "
+                f"(up to 12% with 20-40, and up to 15% over 20 checks). Use 20+ years and treat the budget as "
                 f"approximate (METHODS.md section 4).",
                 UserWarning, stacklevel=2,
             )
@@ -170,18 +170,28 @@ class MonitoringSeries:
     @classmethod
     def from_dict(cls, fit: TideFit, d: dict) -> "MonitoringSeries":
         saved = d.get("fit_fingerprint")
-        if saved is not None and saved != fit.fingerprint():
+        matches = saved == fit.fingerprint()
+        if (saved is not None and not matches
+                and _saved_before(d.get("tide_lite_version"), (0, 4, 1))
+                and saved == fit._fingerprint_before_0_4_1()):
+            matches = True
+            warnings.warn(
+                "This monitoring state was saved by tide_lite 0.4.0 or earlier, whose "
+                "fingerprint covered only each bin's median and spread. Those match, but "
+                "check yourself that the historical data is unchanged. Saving again "
+                "records the complete fingerprint.", UserWarning, stacklevel=2)
+        if saved is not None and not matches:
             msg = ("This monitoring state was created with a different historical fit "
                    "(different data, years or settings). Re-create the fit exactly as "
                    "before (same historical data and TideConfig), or start a new series.")
-            if _before_0_4(d.get("tide_lite_version")) and fit.config.pool_window_radius == 0:
+            if _saved_before(d.get("tide_lite_version"), (0, 4, 0)) and fit.config.pool_window_radius == 0:
                 msg += (" This state was saved by tide_lite "
                         f"{d.get('tide_lite_version') or '0.3.0 or earlier'}, whose default was "
                         "pool_window_radius=1 (0.4.0 changed it to 0; see CHANGELOG.md). "
                         "To continue this horizon exactly as committed, refit with "
                         "TideConfig(..., pool_window_radius=1). Or keep this file as the "
                         "record of the checks so far and start a new MonitoringSeries on a "
-                        "0.4.0 fit. Either way, state which you did in the report.")
+                        "new fit. Either way, state which you did in the report.")
             raise ValueError(msg)
         if saved is None:
             warnings.warn("Saved state has no fit fingerprint (older version); "

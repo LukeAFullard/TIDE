@@ -82,6 +82,20 @@ approximate.
 out of the test and named in a warning; they are never treated as
 evidence either way.
 
+**Outliers and infinite values.** Check the history for errors before
+fitting. One extreme value widens the normal range of every month and can
+hide a real change (`METHODS.md` section 4). Remove a value only for a
+documented reason, not because it is inconvenient. Infinite values are
+refused with an error.
+
+**Rounding.** If values are recorded in steps of about half a month's
+normal spread or more, expect 8–13% false alarms at a stated 5%. Use the
+unrounded values if you have them.
+
+**Months of very different variability.** If some months vary 5 times more
+than others, changes in the quiet months are easily missed. If the
+high-value months are also the variable ones, `log_additive` usually helps.
+
 **Zero or negative values** rule out `detrend_mode="log_additive"`; use
 the default `"additive"`.
 
@@ -101,7 +115,7 @@ fit = fit_historical(history, "date", "value", config)
 | Setting | Default | Change it when |
 |---|---|---|
 | `bin_days` | `"month"` | You have frequent data and care about weekly detail (`7`). |
-| `detrend_mode` | `"additive"` | Values are positive and changes are naturally proportional (concentrations that vary by factors): `"log_additive"`. Use `"none"` to never remove a trend (see below). |
+| `detrend_mode` | `"additive"` | Values are positive and skewed, or changes are naturally proportional (concentrations that vary by factors): `"log_additive"`. With strongly skewed data the default flags up to 8% at a stated 5%. Use `"none"` to never remove a trend (see below). |
 | `n_bootstrap` | `2000` | Use 4000+ for `MonitoringSeries`, or for reporting p-values below 0.01. |
 | `max_missing_frac` | `0.5` | Rarely. Raising it admits sparser years. |
 | `min_bin_coverage` | `0.75` | Rarely. |
@@ -122,7 +136,7 @@ And for each test:
 | Argument | Default | Meaning |
 |---|---|---|
 | `alternative` | `"two-sided"` | `"greater"` if only an increase matters (e.g. "did concentrations rise?"); `"less"` for decreases. More sensitive in that direction, blind to the other. Decide in advance. |
-| alpha (in `summarize`, `bin_significant`, plots, controllers) | `0.05` | The false-alarm rate you accept. 0.05 or 0.10 are well calibrated; at 0.01 the real rate can be up to about 3% (`METHODS.md` section 4). |
+| alpha (in `summarize`, `bin_significant`, plots, controllers) | `0.05` | The false-alarm rate you accept. 0.05 or 0.10 are close to the stated rate on tidy data; at 0.01 the real rate can be up to about 3%, or 7% with skewed or rounded data (`METHODS.md` section 4). |
 | `rng` | none | **Always pass a number** (e.g. `rng=42`) for a result you report. |
 
 ## 4. Which mode?
@@ -179,7 +193,9 @@ result.sustained[3].p_value, result.sustained[3].window_bins
 
 This is more sensitive than the main test to a moderate shift lasting
 several months, and less sensitive to a single-month spike. Decide which
-you are testing in advance. `estimate_departure_recovery(result, 3)` then
+you are testing in advance and report that one: `summarize` reports only
+the main test, and picking whichever of the two is significant raises the
+false-alarm rate. `estimate_departure_recovery(result, 3)` then
 describes roughly when the departure started and ended (descriptive, not
 a test; it tends to over-reach by about a month).
 
@@ -228,8 +244,9 @@ series.check(df_2025, rng=2025)
 (other data or settings) raises an error, because changing the baseline
 part-way breaks the budget. When the horizon is used up, call
 `series.renew()`. Measured over 10 years the chance of ever flagging a
-normal year was 5–10% for a 5% budget with 20–40 years of history: close
-to, but not within, the budget.
+normal year was 4–12% for a 5% budget with 20–40 years of history. Over the
+default 20-year horizon it was 4–15%. Treat the budget as approximate and
+prefer a shorter horizon.
 
 ### Power and sensitivity
 
@@ -257,7 +274,7 @@ differences come from the setting alone. Watch `n_historical_years` and
 | `fit.bins_dropped` | Were any months left out? |
 | `fit.trend` | `applied`, `slope_per_year` (log units if `log_space`), `mk_p`. If a trend was removed, the test projects it to the tested year. |
 | `fit.between_year_var_frac` | Share of normal variation that is whole-year shifts. Above about 0.5: a change affecting the whole year is hard to detect, because it looks like a wet or dry year. |
-| `fit.fingerprint()` | Identifies the fitted baseline; record it. |
+| `fit.fingerprint()` | Identifies the settings and binned history behind the fit; record it. |
 
 ### The result
 
@@ -319,6 +336,8 @@ flagged, and the months flagged are exactly those outside the band in
 |---|---|
 | `Column '...' not found` | Check `date_col` / `value_col` spelling. |
 | `... value(s) in '...' are not numbers` | Text such as `<0.5`. Convert non-detects to numbers consistently (section 2). |
+| `... value(s) in '...' are infinite` | Usually a division by zero when the data was prepared. Correct or remove them. |
+| `The test could not be computed` | Some scores were not finite numbers. Check the data for extreme or invalid values. |
 | `Only N historical years survived` | Fewer than 3 usable years. Add history, use coarser bins, or check dates. |
 | `No bin has data in enough years` | Usually a date-parsing or column problem. |
 | `detrend_mode='log_additive' needs strictly positive values` | Zeros or negatives present. Use `"additive"`. |
@@ -350,6 +369,7 @@ flagged, and the months flagged are exactly those outside the band in
 | `The bin after the departure ... has no treatment data` | "Recovered" only means the departure stopped being visible. |
 | `N treatment bin(s) have more than twice the usual number of measurements` | The tested period was sampled far more often than the history (e.g. a sensor against monthly grab samples). Test a subset that matches the historical frequency. |
 | `The historical trend is projected N years beyond the historical record` | The answer depends on a trend projected far forward. Also run with `detrend_mode="none"` and report both. |
+| `This monitoring state was saved by tide_lite 0.4.0 or earlier` | It loaded, but the older fingerprint cannot detect every change to the history. Confirm the data is unchanged; saving again records the complete fingerprint. |
 | `MonitoringSeries is fitted on N historical years` / `alpha_per_check ... rests on fewer than 10` | Use 20+ years and a larger `n_bootstrap`. |
 
 **Two runs give different p-values.** Pass `rng=` with a fixed number.

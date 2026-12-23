@@ -5,7 +5,7 @@ how well it performs. It is written for reviewers, for technical
 appendices, and for anyone who has to explain a result to a regulator or a
 court. For how to *use* the tool, see `USER_GUIDE.md`.
 
-Version: tide_lite 0.4.0.
+Version: tide_lite 0.4.1.
 
 ---
 
@@ -46,12 +46,12 @@ Every step below is in `tide_lite/engine.py` (`fit_historical`,
 | # | Step | What happens | Why |
 |---|---|---|---|
 | 1 | **Bin** | Each calendar year is cut into bins (calendar months, or fixed blocks of `bin_days` days; with fixed blocks, 29 February is dropped so every year has 365 days, and a short leftover at year end joins the last bin). Each bin is summarised by the median (`agg`) of its measurements. | Compare like with like: January with January. Medians resist odd single readings. |
-| 2 | **Screen** | A bin in a given year counts as missing if it has fewer than 75% (`min_bin_coverage`) of that bin's usual number of measurements; this applies to the tested period too. Then, in order: bins with data in fewer than half the years are dropped, then years missing more than half their bins (`max_missing_frac`), then bins left with under 3 years. Every drop is reported. | A 3-day "month" is far noisier than a 30-day one and must not be compared with it. Too little data cannot define "normal". |
+| 2 | **Screen** | A bin in a given year counts as missing if it has fewer than 75% (`min_bin_coverage`) of that bin's usual number of measurements; this applies to the tested period too. Then, in order: bins with data in fewer than half the years are dropped, then years missing more than half their bins (`max_missing_frac`), then bins left with under 3 years, then any year left with no data. Infinite values are refused. Every drop is reported. | A 3-day "month" is far noisier than a 30-day one and must not be compared with it. Too little data cannot define "normal". |
 | 3 | **Transform** (optional) | `detrend_mode="log_additive"` works on natural logarithms. | Makes changes proportional (e.g. +20%) for skewed, positive data. |
 | 4 | **Trend** | Each year's typical anomaly (median over bins of its departure from that bin's historical median) is tested with Mann-Kendall. If p < `mk_alpha` (0.10), the Sen slope per calendar year is removed from every year. Never done with `detrend_mode="none"`. | A steady long-term drift is not treated as an effect. Anomalies, not raw values, so a year missing its summer does not look like a trend. |
-| 5 | **Baseline** | Per bin: the median across years (typical level) and 1.4826 × the median absolute deviation, MAD (typical spread). If a bin's spread is zero (half or more of its values identical, e.g. non-detects), the median spread of the other bins is used and a warning is given. | Robust to skew and outliers; the 1.4826 factor puts MAD on the scale of a standard deviation. |
+| 5 | **Baseline** | Per bin: the median across years (typical level) and 1.4826 × the median absolute deviation, MAD (typical spread). If a bin's spread is zero (half or more of its values identical, e.g. non-detects), the median spread of the other bins is used and a warning is given. | One odd year barely moves a bin's own level or spread; the 1.4826 factor puts MAD on the scale of a standard deviation. The test as a whole is less robust than this step, because step 7 uses means (section 5). |
 | 6 | **Leave-one-year-out** | Each historical year is compared with the median and MAD of the *other* years. | The tested year is compared with a median and spread it did not help estimate; historical years must be too, or they look more ordinary than a new year. |
-| 7 | **Split** | Each historical year's departures are split into an **annual level** (mean departure across bins, data units: "was it a high year overall?") and a **within-year pattern** (the rest, divided by the spread). | Whole-year shifts (wet/dry years) and month-to-month wobble behave differently and are resampled differently. |
+| 7 | **Split** | Each historical year's departures are split into an **annual level** (mean departure across bins, data units: "was it a high year overall?") and a **within-year pattern** (the rest, divided by the spread). | Whole-year shifts (wet/dry years) and month-to-month wobble behave differently and are resampled differently. The annual level is a plain mean, so very variable bins and outliers carry into it (section 5). |
 | 8 | **Null distribution** | `n_bootstrap` (2000) synthetic normal years. Each = a within-year pattern stitched from blocks of consecutive bins, each block taken from a random historical year at exactly the bins it fills (`block_length_bins`, default a quarter of a year; seams at a random position) + one annual level drawn from a Student-t prediction distribution fitted to the historical annual levels, divided by each bin's spread. | Blocks keep the persistence between neighbouring months; drawing from many years gives far more distinct synthetic years than the N real ones. The Student-t step lets a new year's level be more extreme than any seen, as real new years sometimes are, widening for short records and for projecting a trend forward. |
 | 9 | **Score** | Each bin of the tested year: score = (value − typical level at its date) / spread, the trend being projected to the tested year's own calendar year. | Same yardstick as the null. |
 | 10 | **p-value** | Statistic = largest bin score (largest absolute score for two-sided), over the bins the tested period has data for; the synthetic years are scored over the same bins. p = (number of synthetic years with a statistic at least as large + 1) / (`n_bootstrap` + 1). | One number for the whole period with no inflation from testing many bins. The +1 terms mean the p-value is never 0 and random draws cannot make it too small (Phipson & Smyth 2010). |
@@ -98,7 +98,11 @@ The error rates in section 4 hold when:
    numbers the same way every year, and the sampling frequency of the
    tested period is similar to the history's (enforced below 75%, warned
    above 200%).
-7. **The analysis settings were fixed before looking at the tested
+7. **Bins have broadly similar spread, are not strongly skewed or
+   heavy-tailed, and are recorded finely enough** (steps well under half a
+   bin's normal spread). Section 4, "Harder conditions", shows the cost
+   when they are not. `log_additive` deals with skew in positive data.
+8. **The analysis settings were fixed before looking at the tested
    period.** Trying several settings or directions and reporting the best
    invalidates the p-value; use `sensitivity_grid` to show stability.
 
@@ -112,7 +116,9 @@ brand-new years from the same process (so every flag is a false alarm);
 each figure's standard error.
 
 The simulated site has a seasonal cycle, day-to-day noise that persists
-for days, and a random whole-year shift. As a yardstick, call one **unit**
+for days, and a random whole-year shift. Its months are nearly independent
+of each other, about equally variable and close to symmetric; "Harder
+conditions" below covers data that are not. As a yardstick, call one **unit**
 the typical year-to-year wobble of a single month's value caused by the
 day-to-day noise (its standard deviation). "Moderate" whole-year shifts
 have a standard deviation of about 1.35 units; "strong" ones about 3.2
@@ -140,7 +146,7 @@ years of history, and between 0.5% and 12% with 20.
 | Heavy-tailed whole-year shifts (strong) | 5.0%, 6.3% |
 | Strongly skewed whole-year shifts (strong) | 6.6%, 6.2% |
 | Real trend present, next year tested | 3.8%, 5.8% |
-| Log-normal data, `log_additive` | 3.4%, 5.2% |
+| Proportional noise, `log_additive` (mild: monthly values vary by about 6%, skewness about 0.2) | 3.4%, 5.2% |
 | One grab sample per month | 3.1%, 4.9% |
 | Part year tested (Jan–Jun only) | 4.2%, 4.4% |
 | Weekly bins (`bin_days=7`) | 3.9%, 4.2% |
@@ -153,16 +159,51 @@ years of history, and between 0.5% and 12% with 20.
 **0.2%–2.2% at 1%**. With strongly skewed or heavy-tailed whole-year
 shifts (assumption 5), it flagged up to **6.6% at 5%** and **3.3% at 1%**.
 The test is close to its stated rate at 5% and 10%. At 1% it can flag up
-to about 3 times more often than stated, because the extreme tail of any
-resampling method is limited by the number of historical years. So a
-p-value at or below 0.01 is strong evidence, but should not be quoted as a
+to about 3 times more often than stated on this simulated site, and up to
+about 7 times with skewed, heavy-tailed or coarsely rounded data (below),
+because the extreme tail of any resampling method is limited by the number
+of historical years. So a
+p-value at or below 0.01 is stronger evidence than one near 0.05, but should not be quoted as a
 1% error rate; use α = 0.05 or 0.10 for formal decisions.
 
 **MonitoringSeries** (chance of *ever* flagging a normal year over a
 10-year horizon, 5% budget, so α = 0.005 per check; standard error about
 1–1.5 points): 1.8%–12.3% with 10 historical years, 5.0%–9.8% with 20,
-5.3%–8.8% with 40. The per-check threshold is deep in the tail, so expect
-up to about twice the stated budget even with a long record.
+5.3%–8.8% with 40. Over the **default 20-year horizon** (α = 0.0025 per
+check; `tests/stress_study.py`): 14.7% with 20 historical years and 14.9%
+with 40 when there are no whole-year shifts, 4.0% and 4.4% with moderate
+ones. The per-check threshold is deep in the tail, so expect up to about
+two to three times the stated budget even with a long record; a shorter
+horizon is closer to it.
+
+### Harder conditions
+
+The same question for less tidy data. Reproduce with
+`python tests/stress_study.py` (about 2 minutes). One value per month is
+simulated directly; **SD** is one month's own year-to-year standard
+deviation. Each cell is 400 histories with 200 normal years each; standard
+errors are 0.6 points or less. No whole-year shifts unless stated.
+
+| False-alarm rate, 10 and 20 historical years | At α = 0.05 | At α = 0.01 |
+|---|---|---|
+| Tidy data | 4.4%, 4.9% | 2.2%, 1.8% |
+| Correlation of 0.8 between neighbouring months | 3.0%, 4.8% | 0.7%, 1.2% |
+| Moderate whole-year shifts, correlation between years 0.5 | 4.2%, 6.0% | 0.9%, 1.3% |
+| Moderate whole-year shifts, correlation between years 0.7 | 5.6%, 7.3% | 1.4%, 1.8% |
+| Spread differs 5 times between months | 1.9%, 1.7% | 0.8%, 0.5% |
+| Spread differs 10 times between months | 0.7%, 0.3% | 0.2%, 0.0% |
+| Heavy-tailed monthly values (t, 3 d.f.) | 7.0%, 7.4% | 5.2%, 4.6% |
+| Log-normal, log SD 0.5, default `additive` | 7.1%, 6.6% | 5.0%, 3.7% |
+| Log-normal, log SD 1, default `additive` | 8.0%, 6.9% | 6.6%, 4.5% |
+| Log-normal, log SD 1, `log_additive` | 3.9%, 5.0% | 1.8%, 1.9% |
+| 40% non-detects set to half the limit, `additive` | 6.7%, 5.9% | 4.4%, 3.4% |
+| Rounded to steps of 0.25 SD | 5.7%, 4.7% | 3.0%, 1.8% |
+| Rounded to steps of 0.5 SD | 12.8%, 8.1% | 7.5%, 4.2% |
+| Rounded to steps of 1 SD | 10.6%, 10.8% | 5.0%, 5.0% |
+
+Running both the main and the sustained test and reporting whichever is
+significant flagged 5–7% of normal years on tidy data and up to about 15%
+in the harder conditions. Choose one in advance.
 
 **Earlier versions.** Version 0.3.0 flagged 3.4%–7.1% at a nominal 5% and
 up to 4.2% at a nominal 1%; version 0.2.0 flagged 2.7%–16.1% and up to
@@ -182,6 +223,27 @@ A change that lifts the whole year is hard to tell apart from a naturally
 wet or dry year, especially with a short record. Use `estimate_power` on
 your own fit for your own numbers.
 
+**What costs power** (`tests/stress_study.py`; 10 and 20 historical years,
+α = 0.05). The last column is a much simpler test, a Student-t prediction
+interval for the year's mean, for comparison:
+
+| Change | Main test | Sustained, 3 months | Annual-mean t |
+|---|---|---|---|
+| Whole year +2 SD, no whole-year shifts | 45%, 65% | 84%, 98% | 100%, 100% |
+| Whole year +2 SD, moderate whole-year shifts | 13%, 20% | 17%, 23% | 24%, 26% |
+| Whole year +4 SD, no whole-year shifts | 90%, 100% | 98%, 100% | 100%, 100% |
+| ... with one +5 SD outlier in the history | 78%, 94% | 98%, 100% | 100%, 100% |
+| ... with one +8 SD outlier | 59%, 73% | 93%, 99% | 100%, 100% |
+| ... with one +15 SD outlier | 17%, 47% | 73%, 94% | 100%, 100% |
+| July only, +4 of July's own SD, equal spread | 31%, 55% | 22%, 36% | 17%, 19% |
+| ... spread differs 5 times, July the quietest | 18%, 34% | 3%, 5% | 7%, 6% |
+| ... spread differs 10 times, July the quietest | 4%, 9% | 1%, 0% | 6%, 6% |
+
+The main test looks for the most unusual single month. It is the better
+choice for a change in one or a few months; for a modest shift of the
+whole year, the sustained test or a comparison of annual means is more
+sensitive.
+
 ## 5. Limitations
 
 - **Unusual is not caused.** Without a control site the test cannot
@@ -195,6 +257,16 @@ your own fit for your own numbers.
   detectable. The false-alarm rate stays at or below the stated rate
   because the Student-t step widens the null, but the method cannot create
   information the record does not hold.
+- **Months of very different variability, and outliers.** The annual level
+  is a plain mean over bins and its spread a plain standard deviation. The
+  most variable months, or one extreme historical value, therefore widen
+  the null for *every* month. The test then flags too rarely and misses
+  real changes, above all in the quiet months (section 4). Check the
+  history for errors, and consider `log_additive` where high-value months
+  are also the variable ones.
+- **Skewed, heavy-tailed or coarsely rounded data.** Too many false alarms,
+  most of all at α = 0.01 (section 4). Use `log_additive` for skewed
+  positive data. No setting corrects coarse rounding.
 - **Projecting a trend.** A removed trend is projected to the tested
   year. The further past the record, the more the answer depends on that
   projection. When the removed trend was not real, the false-alarm rate at
@@ -253,10 +325,10 @@ tide_lite is designed so that each has a documented answer.
 
 | Question | Answer |
 |---|---|
-| Is the method testable, and what is its error rate? | Yes: section 4, reproducible with `tests/calibration_study.py`. |
+| Is the method testable, and what is its error rate? | Yes: section 4, reproducible with `tests/calibration_study.py` and `tests/stress_study.py`. |
 | Are its parts published and peer-reviewed? | Yes, each component (section 6). The combination is not (section 6). |
 | Is it standard practice? | The approach follows established intrawell comparison (section 6); the implementation is specific to this package. |
-| Were the settings chosen after seeing the answer? | Record settings, alternative and alpha before the analysis (assumption 7). `sensitivity_grid` shows whether other reasonable settings change the answer. |
+| Were the settings chosen after seeing the answer? | Record settings, alternative and alpha before the analysis (assumption 8). `sensitivity_grid` shows whether other reasonable settings change the answer. |
 | Can the number be reproduced? | Yes, exactly: section 8. |
 | Were the historical years really normal? | A matter of site knowledge, not statistics (assumption 1). Document why each year was included. |
 | Does "significant" prove the activity caused it? | No (section 5). |
@@ -269,8 +341,10 @@ reviewed by a qualified statistician when it matters.
 A result is fully reproducible from: the input data, the tide_lite
 version, every `TideConfig` setting, the mode and alternative, and the
 random seed (`rng=`). `summarize(fit, result)` prints all of these plus a
-fingerprint of the fitted baseline, which changes if the data or any
-setting changes. Two runs with the same inputs and seed give identical
+fingerprint of the fit, which changes if any setting or any binned
+historical value changes (a raw measurement that leaves its bin's median
+unchanged has no effect on the result or the fingerprint). Before 0.4.1
+it covered only each bin's median and spread. Two runs with the same inputs and seed give identical
 numbers.
 
 ## References
