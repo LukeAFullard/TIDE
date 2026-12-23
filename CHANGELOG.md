@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.7.2
+
+**Results are unchanged**: the same p-values and fingerprints as 0.7.1.
+
+- **The whole-year test warns when 80% or more of the historical values are
+  identical**, usually non-detects. In a screen of real river records one
+  such record gave p = 0.0000000001 for a 7% change. `summarize` says so
+  too, and so does `estimate_power(..., test="whole_year")`. `fit.identical_share`
+  holds the share for each bin.
+- METHODS.md section 4 gives the false-alarm rates for such records
+  (`tests/lawa_study.py --only D`). The main test is not reliable for them
+  either, as the existing warning about identical values says.
+
 ## 0.7.1
 
 **Results are unchanged**: the same p-values and fingerprints as 0.7.0.

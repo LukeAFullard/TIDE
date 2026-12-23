@@ -99,7 +99,7 @@ out what a reviewer or court is likely to ask about a result (section 7).
 ```
 pip install -e .                  # numpy, pandas, scipy, matplotlib
 python examples/run_example.py    # tutorial on synthetic data; writes example plots
-python -m pytest tests/ -q        # 84 checks, about 45 seconds
+python -m pytest tests/ -q        # 86 checks, about 45 seconds
 ```
 
 ## Documents

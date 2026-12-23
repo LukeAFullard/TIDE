@@ -5,7 +5,7 @@ how well it performs. It is written for reviewers, for technical
 appendices, and for anyone who has to explain a result to a regulator or a
 court. For how to *use* the tool, see `USER_GUIDE.md`.
 
-Version: tide_lite 0.7.1.
+Version: tide_lite 0.7.2.
 
 ---
 
@@ -341,12 +341,29 @@ throughout: one held the code −999 for every value. With logs, an error
 that is within the record's own normal range (turbidity can vary 100-fold)
 cannot be told from a real value.
 
+**Records that are mostly non-detects** (years in random order, 10 shuffles;
+records in which one value makes up 30% or more of the measurements, 10 and
+20 years of history together). "Identical" is the average share, over the
+months, of historical values equal to that month's most common one:
+
+| Years flagged | Whole-year test, α = 0.05, 0.01, 0.001 | Main test, α = 0.05, 0.01 |
+|---|---|---|
+| 80% or more identical, `log_additive` | 9.1%, 5.3%, 3.0% | 9.9%, 8.3% |
+| 80% or more identical, `additive` | 8.5%, 6.4%, 5.2% | 9.7%, 8.2% |
+| Fewer, `log_additive` | 5.2%, 1.3%, 0.3% | 7.0%, 3.4% |
+| Fewer, `additive` | 6.4%, 3.4%, 1.6% | 8.6%, 6.7% |
+
+From 80% the whole-year test gives a warning. Its smallest p-values are the
+problem: 30 to 50 times too many normal years reached 0.001. The main test
+is not reliable for such records either; the fit's warning about identical
+values applies to it.
+
 Source: LAWA (Land, Air, Water Aotearoa, www.lawa.org.nz) and the regional
 and unitary councils and Earth Sciences New Zealand that supplied the data;
 published 28 October 2026, CC BY 4.0. Filtered and analysed here; the
 sources have not endorsed this analysis.
 
-**Earlier versions.** Versions 0.5.0 to 0.7.1 give the same main-test results.
+**Earlier versions.** Versions 0.5.0 to 0.7.2 give the same main-test results.
 Versions 0.4.0 and 0.4.1 were close to their stated rate only when months were about equally variable; otherwise they flagged too few
 years and missed changes in quiet months (last column above). Version 0.3.0 flagged 3.4%–7.1% at a nominal 5% and
 up to 4.2% at a nominal 1%; version 0.2.0 flagged 2.7%–16.1% and up to
@@ -420,6 +437,11 @@ an ordinary wet or dry year and no test on one site can find it reliably
   tend to be alike it flags 8–10% at a nominal 5%. A real trend too weak to
   be detected has the same effect (up to 9%). With months missing from the
   history and no wet and dry years it is cautious instead (about 3% with 10 years or more).
+- **Records that are mostly non-detects.** Where 80% or more of the
+  historical values are identical, past years barely differ and a trivial
+  change can look highly significant, most of all in the whole-year test,
+  which then warns (section 4). Another method, such as comparing the share
+  of detects, suits such data better.
 - **Projecting a trend.** A removed trend is projected to the tested
   year. The further past the record, the more the answer depends on that
   projection. When the removed trend was not real, the false-alarm rate at

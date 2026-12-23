@@ -369,6 +369,8 @@ class TideFit:
     year_offsets: np.ndarray = field(default=None, repr=False)
     typical_counts: np.ndarray = field(default=None, repr=False)  # usual measurements per bin
     loo_spread: np.ndarray = field(default=None, repr=False)  # (years, bins) leave-one-out spreads
+    identical_share: np.ndarray = field(default=None, repr=False)  # per bin: share of its historical
+                                     # values equal to the most common one (e.g. non-detects)
     extreme_values: list = field(default_factory=list)  # [(year, bin, value, score)] to check
                                      # for errors, most extreme first; see _extreme_values
 
@@ -786,6 +788,10 @@ def fit_historical(df: pd.DataFrame, date_col: str, value_col: str,
         for s in range(nb - block_length_bins + 1)
     )
 
+    # Counted on the original values: removing a trend makes equal values differ.
+    identical = np.array([np.unique(v[~np.isnan(v)], return_counts=True)[1].max() / np.sum(~np.isnan(v))
+                          for v in observed.T])
+
     extremes = [(years_used[y], int(bins[b]), float(observed[y, b]), round(z, 1))
                 for y, b, z in _extreme_values(loo_dev, loo_spread)]
 
@@ -801,7 +807,7 @@ def fit_historical(df: pd.DataFrame, date_col: str, value_col: str,
         date_col=date_col, value_col=value_col, median_curve_raw=median_curve_raw,
         between_year_var_frac=between_year_var_frac, year_offsets=year_offsets,
         typical_counts=typical_counts.reindex(bins).to_numpy(dtype="float64"),
-        extreme_values=extremes, loo_spread=loo_spread,
+        extreme_values=extremes, loo_spread=loo_spread, identical_share=identical,
     )
     if extremes:
         warnings.warn(
@@ -950,6 +956,28 @@ def _max_window_mean(values: np.ndarray, run_length: int) -> tuple[float, int]:
 # ---------------------------------------------------------------------------
 # Whole-year test
 # ---------------------------------------------------------------------------
+
+# At or above this share of identical historical values the whole-year test gave
+# 9% false alarms at a nominal 5% and 3-5% at 0.1%, on real river records with
+# many non-detects; below it, 5% and 0.3% in logs (METHODS.md section 4).
+MAX_IDENTICAL_SHARE = 0.8
+
+
+def _identical_share(fit: TideFit, tested: np.ndarray) -> float:
+    return float(np.mean(fit.identical_share[tested]))
+
+
+def _warn_if_mostly_identical(fit: TideFit, tested: np.ndarray) -> None:
+    share = _identical_share(fit, tested)
+    if share >= MAX_IDENTICAL_SHARE:
+        warnings.warn(
+            f"About {share:.0%} of the historical values tested are identical within their "
+            f"bins (usually non-detects reported at a detection limit). The whole-year "
+            f"p-value and interval are not reliable: past years barely differ, so a trivial "
+            f"change can look highly significant. Do not rely on them for this record.",
+            UserWarning, stacklevel=3,
+        )
+
 
 def _whole_year_reference(fit: TideFit, tested: np.ndarray, year_indices):
     """What a normal period's level looks like over the `tested` bins (boolean):
@@ -1187,6 +1215,11 @@ def test_treatment(fit: TideFit, treatment_df: pd.DataFrame,
     effect_size = float(np.nanmedian(treatment_curve - typical))
     effect_adj = float(np.nanmedian(treatment_curve - expected)) if fit.trend["applied"] else effect_size
 
+    whole = None
+    if whole_year:
+        whole = _whole_year_test(fit, curve, year_indices, alternative)
+        _warn_if_mostly_identical(fit, ~np.isnan(curve))
+
     return TideResult(
         p_value=float(p_value), test_statistic=T, effect_size=effect_size,
         effect_size_trend_adjusted=effect_adj, bin_scores=z_obs,
@@ -1195,7 +1228,7 @@ def test_treatment(fit: TideFit, treatment_df: pd.DataFrame,
         treatment_curve=treatment_curve, bins=fit.bins, n_reference=B,
         null_max_stats=null_max, treatment_year_index=x0,
         treatment_years=years, missing_bins=missing, seed=seed,
-        whole_year=_whole_year_test(fit, curve, year_indices, alternative) if whole_year else None,
+        whole_year=whole,
     )
 
 
