@@ -83,8 +83,8 @@ out of the test and named in a warning; they are never treated as
 evidence either way.
 
 **Outliers and infinite values.** Check the history for errors before
-fitting. One extreme value widens the normal range of every month and can
-hide a real change (`METHODS.md` section 4). Remove a value only for a
+fitting. With about 20 years or fewer, one extreme value can widen the normal range
+of every month and hide a real change (`METHODS.md` section 4). Remove a value only for a
 documented reason, not because it is inconvenient. Infinite values are
 refused with an error.
 

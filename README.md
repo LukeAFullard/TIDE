@@ -74,8 +74,8 @@ Real records can be less tidy (`tests/stress_study.py`). The main cautions:
   more): 8–13% flagged.
 - **Months that differ a lot in variability** (5 times or more): under 2%
   flagged, so real changes in the quiet months are easily missed.
-- **One extreme value in the history** can hide a real change. Check the
-  history for errors first.
+- **One extreme value in a history of about 20 years or fewer** can hide a
+  real change. Check the history for errors first.
 - **A modest shift of the whole year** is not what the test is best at; it
   looks for the most unusual month.
 

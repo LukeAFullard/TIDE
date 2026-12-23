@@ -49,9 +49,9 @@ Every step below is in `tide_lite/engine.py` (`fit_historical`,
 | 2 | **Screen** | A bin in a given year counts as missing if it has fewer than 75% (`min_bin_coverage`) of that bin's usual number of measurements; this applies to the tested period too. Then, in order: bins with data in fewer than half the years are dropped, then years missing more than half their bins (`max_missing_frac`), then bins left with under 3 years, then any year left with no data. Infinite values are refused. Every drop is reported. | A 3-day "month" is far noisier than a 30-day one and must not be compared with it. Too little data cannot define "normal". |
 | 3 | **Transform** (optional) | `detrend_mode="log_additive"` works on natural logarithms. | Makes changes proportional (e.g. +20%) for skewed, positive data. |
 | 4 | **Trend** | Each year's typical anomaly (median over bins of its departure from that bin's historical median) is tested with Mann-Kendall. If p < `mk_alpha` (0.10), the Sen slope per calendar year is removed from every year. Never done with `detrend_mode="none"`. | A steady long-term drift is not treated as an effect. Anomalies, not raw values, so a year missing its summer does not look like a trend. |
-| 5 | **Baseline** | Per bin: the median across years (typical level) and 1.4826 × the median absolute deviation, MAD (typical spread). If a bin's spread is zero (half or more of its values identical, e.g. non-detects), the median spread of the other bins is used and a warning is given. | One odd year barely moves a bin's own level or spread; the 1.4826 factor puts MAD on the scale of a standard deviation. The test as a whole is less robust than this step, because step 7 uses means (section 5). |
+| 5 | **Baseline** | Per bin: the median across years (typical level) and 1.4826 × the median absolute deviation, MAD (typical spread). If a bin's spread is zero (half or more of its values identical, e.g. non-detects), the median spread of the other bins is used and a warning is given. | One odd year barely moves a bin's own level or spread; the 1.4826 factor puts MAD on the scale of a standard deviation. The test as a whole is less robust than this step, because an extreme month also enters the synthetic years of step 8 (section 5). |
 | 6 | **Leave-one-year-out** | Each historical year is compared with the median and MAD of the *other* years. | The tested year is compared with a median and spread it did not help estimate; historical years must be too, or they look more ordinary than a new year. |
-| 7 | **Split** | Each historical year's departures are split into an **annual level** (mean departure across bins, data units: "was it a high year overall?") and a **within-year pattern** (the rest, divided by the spread). | Whole-year shifts (wet/dry years) and month-to-month wobble behave differently and are resampled differently. The annual level is a plain mean, so very variable bins and outliers carry into it (section 5). |
+| 7 | **Split** | Each historical year's departures are split into an **annual level** (mean departure across bins, data units: "was it a high year overall?") and a **within-year pattern** (the rest, divided by the spread). | Whole-year shifts (wet/dry years) and month-to-month wobble behave differently and are resampled differently. The annual level is a plain mean, so very variable bins dominate it (section 5). |
 | 8 | **Null distribution** | `n_bootstrap` (2000) synthetic normal years. Each = a within-year pattern stitched from blocks of consecutive bins, each block taken from a random historical year at exactly the bins it fills (`block_length_bins`, default a quarter of a year; seams at a random position) + one annual level drawn from a Student-t prediction distribution fitted to the historical annual levels, divided by each bin's spread. | Blocks keep the persistence between neighbouring months; drawing from many years gives far more distinct synthetic years than the N real ones. The Student-t step lets a new year's level be more extreme than any seen, as real new years sometimes are, widening for short records and for projecting a trend forward. |
 | 9 | **Score** | Each bin of the tested year: score = (value − typical level at its date) / spread, the trend being projected to the tested year's own calendar year. | Same yardstick as the null. |
 | 10 | **p-value** | Statistic = largest bin score (largest absolute score for two-sided), over the bins the tested period has data for; the synthetic years are scored over the same bins. p = (number of synthetic years with a statistic at least as large + 1) / (`n_bootstrap` + 1). | One number for the whole period with no inflation from testing many bins. The +1 terms mean the p-value is never 0 and random draws cannot make it too small (Phipson & Smyth 2010). |
@@ -257,13 +257,17 @@ sensitive.
   detectable. The false-alarm rate stays at or below the stated rate
   because the Student-t step widens the null, but the method cannot create
   information the record does not hold.
-- **Months of very different variability, and outliers.** The annual level
-  is a plain mean over bins and its spread a plain standard deviation. The
-  most variable months, or one extreme historical value, therefore widen
-  the null for *every* month. The test then flags too rarely and misses
-  real changes, above all in the quiet months (section 4). Check the
-  history for errors, and consider `log_additive` where high-value months
-  are also the variable ones.
+- **Months of very different variability.** The annual level is a plain mean
+  over bins, so the most variable months dominate it and widen the null for
+  *every* month. The test then flags too rarely and misses real changes,
+  above all in the quiet months (section 4). Consider `log_additive` where
+  high-value months are also the variable ones.
+- **Outliers in a short record.** Each historical month appears in about
+  1 in N synthetic years. With about 20 years or fewer, one extreme value
+  is therefore in 5% or more of them and sets the critical value, which can
+  hide a real change (section 4); with 40 years the effect was negligible.
+  This is right if such values are part of normal, and wrong if the value
+  is an error, so check the history first.
 - **Skewed, heavy-tailed or coarsely rounded data.** Too many false alarms,
   most of all at α = 0.01 (section 4). Use `log_additive` for skewed
   positive data. No setting corrects coarse rounding.

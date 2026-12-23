@@ -80,8 +80,8 @@ simulation study is in tests/calibration_study.py):
   the per-bin flags and the plot agree with the p-value by construction.
 - Median/MAD (step 5). One odd year barely moves a bin's own level or
   spread; the 1.4826 factor only puts MAD on a standard-deviation scale. The
-  annual level (step 7) is a plain mean, so the test as a whole is less
-  robust: see METHODS.md section 5.
+  test as a whole is less robust, because an extreme month also enters the
+  synthetic years of step 8: see METHODS.md section 5.
 
 Components and references: Mann (1945), Kendall (1975), Sen (1968) for the
 trend; Kunsch (1989) and Politis & Romano (1992) for block bootstrap, with
