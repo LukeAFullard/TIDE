@@ -5,7 +5,7 @@ how well it performs. It is written for reviewers, for technical
 appendices, and for anyone who has to explain a result to a regulator or a
 court. For how to *use* the tool, see `USER_GUIDE.md`.
 
-Version: tide_lite 0.5.0.
+Version: tide_lite 0.6.0.
 
 ---
 
@@ -73,6 +73,15 @@ missing more than `max_missing_frac` of the bins, the same completeness
 bar historical years must clear. Missing bins are named in a warning and
 never count as evidence either way. A warning is also given if the tested
 period is sampled more than twice as often as the history.
+
+**Extreme historical values.** After step 7 the fit names any historical
+value so far from the rest that it may be an error, with its date and
+original value, in a warning, in `fit.extreme_values` and in `summarize`.
+It is only a prompt to check: nothing is removed and no result changes.
+Each departure from step 6 is divided by the typical spread of its time of
+year (the geometric mean over about 5 months), less the year's median
+score, and compared with a Student-t quantile, Bonferroni-corrected over
+all values. Performance is in section 4.
 
 **Optional extras on the same null draws:**
 - *Sustained departure* (`run_lengths=[k]`): the largest average score over
@@ -190,7 +199,7 @@ horizon is closer to it.
 ### Harder conditions
 
 The same question for less tidy data. Reproduce with
-`python tests/stress_study.py` (about 4 minutes; add `--level equal` for the
+`python tests/stress_study.py` (about 5 minutes; add `--level equal` for the
 "before 0.5.0" columns). One value per month is
 simulated directly; **SD** is one month's own year-to-year standard
 deviation. Each cell is 400 histories with 200 normal years each; standard
@@ -220,7 +229,26 @@ Running both the main and the sustained test and reporting whichever is
 significant flagged 4–6% of normal years on tidy data and up to about 13%
 in the harder conditions. Choose one in advance.
 
-**Earlier versions.** Versions 0.4.0 and 0.4.1 were close to their stated rate
+**Warning about extreme historical values** (`tests/stress_study.py`,
+section E; 600 histories per cell, 5, 10, 20 and 40 years):
+
+| Share of records | |
+|---|---|
+| Ordinary record gets a warning: tidy data | 1%, 4%, 3%, 3% |
+| ... spread differs 5 times between months | 2%, 5%, 10%, 14% |
+| ... spread differs 10 times | 2%, 8%, 15%, 26% |
+| ... 30% of months missing | 4%, 4%, 4%, 5% |
+| ... log-normal, log SD 1, `log_additive` | 1%, 4%, 4%, 4% |
+| ... log-normal, log SD 1, default `additive` | 76%, 100%, 100%, 100% |
+| One wrong value named: 5 SD off | 14%, 41%, 60%, 72% |
+| ... 8 SD off | 58%, 96%, 100%, 100% |
+| ... 12 SD off | 94%, 100%, 100%, 100% |
+
+Strongly skewed data analysed without logs nearly always gets the warning.
+That is useful: such data also raise the false-alarm rate (above), and
+`log_additive` cures both.
+
+**Earlier versions.** Versions 0.5.0 and 0.6.0 give the same results. Versions 0.4.0 and 0.4.1 were close to their stated rate
 only when months were about equally variable; otherwise they flagged too few
 years and missed changes in quiet months (last column above). Version 0.3.0 flagged 3.4%–7.1% at a nominal 5% and
 up to 4.2% at a nominal 1%; version 0.2.0 flagged 2.7%–16.1% and up to
@@ -280,7 +308,8 @@ sensitive.
   is therefore in 5% or more of them and sets the critical value, which can
   hide a real change (section 4); with 40 years the effect was negligible.
   This is right if such values are part of normal, and wrong if the value
-  is an error, so check the history first.
+  is an error, so check the values the fit names (section 2). An error of
+  about 5 SD or less is often not named (section 4).
 - **Skewed, heavy-tailed or coarsely rounded data.** Too many false alarms,
   most of all at α = 0.01 (section 4). Use `log_additive` for skewed
   positive data. No setting corrects coarse rounding.

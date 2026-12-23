@@ -1,4 +1,4 @@
-__version__ = "0.5.0"
+__version__ = "0.6.0"
 
 from .engine import (
     TideConfig, TideFit, TideResult, fit_historical, test_treatment, get_envelope,

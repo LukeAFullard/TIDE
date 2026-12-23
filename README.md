@@ -73,7 +73,7 @@ Real records can be less tidy. The main cautions, from the same stress study:
 - **Coarsely rounded data** (steps of half a month's normal spread or
   more): 7–12% flagged with 10–20 years.
 - **One extreme value in a history of about 20 years or fewer** can hide a
-  real change. Check the history for errors first.
+  real change. The fit warns and names such values; check them for errors.
 - **A modest shift of the whole year** is not what the test is best at; it
   looks for the most unusual month.
 
@@ -85,7 +85,7 @@ out what a reviewer or court is likely to ask about a result (section 7).
 ```
 pip install -e .                  # numpy, pandas, scipy, matplotlib
 python examples/run_example.py    # tutorial on synthetic data; writes example plots
-python -m pytest tests/ -q        # 72 checks, about 30 seconds
+python -m pytest tests/ -q        # 75 checks, about 30 seconds
 ```
 
 ## Documents

@@ -199,7 +199,7 @@ def test_sequential_fwer_control():
     for f in range(8):
         fit, rng = make_fit(seed=300 + f)
         for exp in range(12):
-            events = [SequentialEvent(str(k), make_year(rng, 2300 + exp * 10 + k)) for k in range(5)]
+            events = [SequentialEvent(str(k), make_year(rng, 2100 + exp * 10 + k)) for k in range(5)]
             fams += any(r.significant_corrected for r in sequential_test(fit, events, rng=rng))
             total += 1
     assert fams / total <= 0.12, f"family-wise error rate {fams / total:.3f}"
@@ -211,8 +211,8 @@ def test_cumulative_flags_then_clears():
         fit, rng = make_fit(seed=400 + f)
         for i in range(10):
             rows = cumulative_test(fit, [
-                CumulativeWindow("early", make_year(rng, 2500 + i * 10, effect=3.0)),
-                CumulativeWindow("late", make_year(rng, 2501 + i * 10, effect=0.0)),
+                CumulativeWindow("early", make_year(rng, 2100 + i * 10, effect=3.0)),
+                CumulativeWindow("late", make_year(rng, 2101 + i * 10, effect=0.0)),
             ], rng=rng)
             early += rows[0].significant
             late += rows[1].significant

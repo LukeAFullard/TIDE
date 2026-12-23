@@ -1,0 +1,39 @@
+name: tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Python ${{ matrix.python }}, ${{ matrix.versions }} versions
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The oldest versions pyproject.toml says are supported. Keep in step with it.
+          - python: "3.10"
+            versions: oldest
+            pins: numpy==1.24.* pandas==2.0.* scipy==1.10.* matplotlib==3.7.*
+          - python: "3.12"
+            versions: latest
+          - python: "3.14"
+            versions: latest
+    env:
+      MPLBACKEND: Agg
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: python -m pip install -e ".[test]" ${{ matrix.pins }}
+      - run: python -m pytest tests/ -q
+      - run: python examples/run_example.py

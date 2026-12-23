@@ -3,7 +3,7 @@ Stress study: how does the test behave on data LESS tidy than the simulated
 site in calibration_study.py? This is the evidence behind the "Harder
 conditions" tables in METHODS.md section 4. Not part of the pytest suite:
 
-    python tests/stress_study.py             # all sections, ~4 min on 4 cores
+    python tests/stress_study.py             # all sections, ~5 min on 4 cores
     python tests/stress_study.py --only B    # one section
     python tests/stress_study.py --level equal   # the method before 0.5.0, same data
 
@@ -160,6 +160,22 @@ def one_false_trend(args):
     return [rates[0]] + (rates if fit.trend["applied"] else [np.nan] * 3)
 
 
+def one_extreme(args):
+    """(any value flagged, the planted error flagged) for one history."""
+    seed, n, kw, cfg, size, missing = args
+    warnings.simplefilter("ignore")
+    rng = np.random.default_rng(seed)
+    hist, _ = simulate(rng, n, 1, **kw)
+    year, month = rng.integers(n), rng.integers(12)
+    gaps = rng.random(hist.shape) < missing
+    gaps[year, month] = False
+    hist[year, month] += size * month_sd(kw.get("ratio", 1.0))[month]
+    hist[gaps] = np.nan
+    fit = fit_historical(to_df(hist), "date", "value", TideConfig(**cfg))
+    found = [(y - 2000, b - 1) for y, b, _, _ in fit.extreme_values]
+    return bool(found), (year, month) in found
+
+
 def seed_for(*key):
     return zlib.crc32(repr(key).encode()) * 10_000
 
@@ -178,7 +194,7 @@ def table(pool, cases, n_fits, columns, level, lengths=(10, 20)):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--only", default="ABCD", help="sections to run, e.g. --only B")
+    ap.add_argument("--only", default="ABCDE", help="sections to run, e.g. --only B")
     ap.add_argument("--level", default="precision", choices=("precision", "equal"),
                     help="TideConfig.level_weighting; 'equal' is the method before 0.5.0")
     args = ap.parse_args()
@@ -241,6 +257,26 @@ def main():
                     print(f"   {n} years, year_sd={y:4.2f}:  9 in 10 histories {lo:.3f}-{hi:.3f};  false trend in "
                           f"{np.mean(~np.isnan(x[:, 1])):.0%}:  "
                           + " | ".join(f"{r:.3f}" for r in np.nanmean(x[:, 1:], axis=0)), flush=True)
+        if "E" in args.only:
+            print("\nE. Warning about extreme historical values, 600 histories per cell; 5 | 10 | 20 | 40 years")
+            unequal = {"ratio": 5}
+            for name, kw, cfg, size, missing in [
+                    ("ordinary records warned: tidy", {}, {}, 0, 0),
+                    ("   moderate year shifts", {"year_sd": MODERATE}, {}, 0, 0),
+                    ("   spread varies 5x", unequal, {}, 0, 0),
+                    ("   spread varies 10x", {"ratio": 10}, {}, 0, 0),
+                    ("   30% of months missing", {}, {}, 0, 0.3),
+                    ("   log-normal (log SD 1), log_additive", {"log_sd": 1.0}, log, 0, 0),
+                    ("   log-normal (log SD 1), additive", {"log_sd": 1.0}, {}, 0, 0),
+                    ("planted error caught: 5 SD", {}, {}, 5, 0), ("   8 SD", {}, {}, 8, 0),
+                    ("   12 SD", {}, {}, 12, 0), ("   8 SD, spread varies 5x", unequal, {}, 8, 0)]:
+                cells = []
+                for n in (5, 10, 20, 40):
+                    base = seed_for("extreme", name, n)
+                    x = np.array(pool.map(one_extreme, [(base + s, n, kw, cfg, size, missing)
+                                                        for s in range(600)], chunksize=20))
+                    cells.append(f"{x[:, 1 if size else 0].mean():4.0%}")
+                print(f"   {name:42s} " + " | ".join(cells), flush=True)
     print(f"\n({time.time() - t0:.0f} s)")
 
 

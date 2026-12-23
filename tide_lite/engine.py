@@ -112,7 +112,7 @@ import warnings
 
 import numpy as np
 import pandas as pd
-from scipy.stats import norm
+from scipy.stats import norm, t as student_t
 
 
 # ---------------------------------------------------------------------------
@@ -257,6 +257,8 @@ def _resolve_rng(rng) -> np.random.Generator:
 # Config and result containers
 # ---------------------------------------------------------------------------
 
+MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
+          "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 _VALID_DETREND_MODES = {"additive", "log_additive", "none"}
 _VALID_AGG = {"median", "mean"}
 _VALID_LEVEL_WEIGHTINGS = {"precision", "equal"}
@@ -366,6 +368,16 @@ class TideFit:
                                      # dominate, so uniform shifts are harder to detect
     year_offsets: np.ndarray = field(default=None, repr=False)
     typical_counts: np.ndarray = field(default=None, repr=False)  # usual measurements per bin
+    extreme_values: list = field(default_factory=list)  # [(year, bin, value, score)] to check
+                                     # for errors, most extreme first; see _extreme_values
+
+    def describe_extremes(self, limit: int = 5) -> str:
+        """extreme_values as text, e.g. "Mar 2012 (35.2), Jul 2004 (1.1)"."""
+        month = self.config.bin_days == "month"
+        shown = [f"{MONTHS[b - 1] if month else f'bin {b} of'} {y} ({v:.4g})"
+                 for y, b, v, _ in self.extreme_values[:limit]]
+        more = len(self.extreme_values) - limit
+        return ", ".join(shown) + (f" and {more} more" if more > 0 else "")
 
     @property
     def first_year(self) -> int:
@@ -558,6 +570,33 @@ def _split_by_precision(dev: np.ndarray, spread: np.ndarray) -> tuple[np.ndarray
     return levels, within
 
 
+def _extreme_values(dev: np.ndarray, spread: np.ndarray) -> list[tuple[int, int, float]]:
+    """Cells (row, column, score) of the history so far from the rest that they
+    may be errors. Only a prompt to check: nothing is removed or changed.
+
+    Each leave-one-out departure is measured against the typical spread of its
+    own time of year, the geometric mean of the leave-one-out spreads over
+    about 5 months, and then against its year's median score. (Not the step-7
+    level: a gross error drags that mean, and all 12 months were named.) One
+    month's own spread rests on N-1 values and is too uncertain: against it,
+    over half of 8-SD errors went unseen with 10 years.
+    The threshold is a Student-t quantile, Bonferroni-corrected over all cells;
+    its 0.8 (n-1) degrees of freedom, n being the values a month of that time
+    of year has, were set by simulation so that about 5% of ordinary records
+    get a warning (tests/stress_study.py, section E)."""
+    have = ~np.isnan(dev)
+    nb = dev.shape[1]
+    reach = min(round(nb / 6), (nb - 1) // 2)
+    neighbours = (np.arange(nb)[:, None] + np.arange(-reach, reach + 1)) % nb
+    score = dev / np.exp(np.log(spread)[:, neighbours].mean(axis=2))
+    score = score - np.nanmedian(score, axis=1, keepdims=True)
+    n_local = have.sum(axis=0)[neighbours].mean(axis=1)
+    limit = student_t.isf(0.025 / have.sum(), 0.8 * (n_local - 1))
+    found = [(int(y), int(b), float(score[y, b]))
+             for y, b in np.argwhere(np.nan_to_num(np.abs(score)) > limit)]
+    return sorted(found, key=lambda c: -abs(c[2]))
+
+
 # ---------------------------------------------------------------------------
 # fit_historical
 # ---------------------------------------------------------------------------
@@ -624,7 +663,7 @@ def fit_historical(df: pd.DataFrame, date_col: str, value_col: str,
         )
 
     years_used = [int(y) for y in pivot.index]
-    W = pivot.to_numpy(dtype="float64")
+    W = observed = pivot.to_numpy(dtype="float64")
     bins = pivot.columns.to_numpy(dtype=int)
     N, nb = W.shape
     if N < 10:
@@ -699,7 +738,10 @@ def fit_historical(df: pd.DataFrame, date_col: str, value_col: str,
         for s in range(nb - block_length_bins + 1)
     )
 
-    return TideFit(
+    extremes = [(years_used[y], int(bins[b]), float(observed[y, b]), round(z, 1))
+                for y, b, z in _extreme_values(loo_dev, loo_spread)]
+
+    fit = TideFit(
         config=config, bins=bins, median_curve=median_curve, mad=mad,
         residual_matrix=residual_matrix, historical_matrix=W,
         loo_scores=loo, annual_levels=annual_levels, within_year=within_year,
@@ -711,7 +753,19 @@ def fit_historical(df: pd.DataFrame, date_col: str, value_col: str,
         date_col=date_col, value_col=value_col, median_curve_raw=median_curve_raw,
         between_year_var_frac=between_year_var_frac, year_offsets=year_offsets,
         typical_counts=typical_counts.reindex(bins).to_numpy(dtype="float64"),
+        extreme_values=extremes,
     )
+    if extremes:
+        warnings.warn(
+            f"{len(extremes)} historical value(s) lie far outside the rest: "
+            f"{fit.describe_extremes()}. Check them for errors: in a record of about 20 years "
+            f"or fewer, one extreme value can hide a real change. Nothing was removed. Keep "
+            f"values that are genuine."
+            + ("" if use_log else " If several are listed and the data are positive and "
+               "skewed, detrend_mode='log_additive' may suit them better."),
+            UserWarning, stacklevel=2,
+        )
+    return fit
 
 
 # ---------------------------------------------------------------------------

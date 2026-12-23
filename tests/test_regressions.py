@@ -646,5 +646,54 @@ def test_equal_weighting_reproduces_0_4_1():
         MonitoringSeries.from_dict(new, state)
 
 
+# ---------------------------------------------------------------------------
+# Extreme historical values (0.6.0)
+# ---------------------------------------------------------------------------
+
+def test_extreme_historical_value_is_named():
+    """One wrong value in a short record can hide a real change, and nothing
+    said so. It must be named with its date and original value, also when
+    the fit works in logs, and be repeated in the summary."""
+    rng = np.random.default_rng(45)
+    hist = 10 + rng.normal(size=(12, 12))
+    config = TideConfig(n_bootstrap=200)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")                   # an ordinary record: no warning
+        assert fit_historical(_monthly(hist), "date", "value", config).extreme_values == []
+    hist[7, 2] = 100.0                                   # decimal point slipped, Mar 2007
+    for mode in ("additive", "log_additive"):
+        with pytest.warns(UserWarning, match=r"1 historical value.*Mar 2007 \(100\)"):
+            fit = fit_historical(_monthly(hist), "date", "value",
+                                 TideConfig(n_bootstrap=200, detrend_mode=mode))
+        assert [c[:3] for c in fit.extreme_values] == [(2007, 3, 100.0)]
+    result = test_treatment(fit, _monthly(10 + rng.normal(size=(1, 12)), 2012), rng=1)
+    assert "to check for errors: Mar 2007 (100)" in summarize(fit, result)
+
+
+def test_extreme_values_respect_quiet_months_and_gaps():
+    """An error in a quiet month is small beside the variable months, and a
+    record with gaps must not make ordinary values look extreme."""
+    sd = np.exp(np.log(5) / 2 * np.cos(2 * np.pi * np.arange(12) / 12))       # July quietest
+    caught = warned = 0
+    for seed in range(40):
+        rng = np.random.default_rng(seed)
+        hist = 10 + rng.normal(size=(20, 12)) * sd
+        hist[rng.random(hist.shape) < 0.2] = np.nan
+        config = TideConfig(n_bootstrap=100)
+        warned += bool(fit_historical(_monthly(hist), "date", "value", config).extreme_values)
+        hist[5, 6] = 10 + 10 * sd[6]
+        found = fit_historical(_monthly(hist), "date", "value", config).extreme_values
+        caught += (2005, 7) in [c[:2] for c in found]
+    assert caught >= 34 and warned <= 8, (caught, warned)
+
+
+def test_extreme_values_work_with_any_number_of_bins():
+    rng = np.random.default_rng(46)
+    for bin_days in (365, 180, 90, 7):
+        fit = fit_historical(pd.concat([make_year(rng, 2000 + i) for i in range(8)]), "date",
+                             "value", TideConfig(bin_days=bin_days, n_bootstrap=100))
+        assert isinstance(fit.extreme_values, list)
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-q"]))

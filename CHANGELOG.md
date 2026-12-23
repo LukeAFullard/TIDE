@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.6.0
+
+**Results are unchanged**: the same p-values and fingerprints as 0.5.0.
+Saved monitoring state from 0.5.0 loads as before.
+
+- **The fit names extreme historical values to check.** In a record of about
+  20 years or fewer, one wrong value can hide a real change, and nothing
+  said so. Such values are now listed in a warning, in `fit.extreme_values`
+  and in `summarize`. Nothing is removed. With 10 years of history it named
+  96% of values 8 SD off, and warned about 4% of tidy records (METHODS.md
+  section 4).
+- The tests run automatically on every pull request, on Python 3.10 with the
+  oldest supported versions of each dependency and on 3.12 and 3.14 with the
+  latest.
+
 ## 0.5.0
 
 **P-values change. Re-run results produced with earlier versions**,

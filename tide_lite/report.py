@@ -7,16 +7,13 @@ from __future__ import annotations
 
 from dataclasses import asdict
 
-from .engine import TideFit, TideResult, bin_significant, _le
-
-_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
-           "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+from .engine import MONTHS, TideFit, TideResult, bin_significant, _le
 
 
 def _bin_names(fit: TideFit, bins) -> str:
     bins = [int(b) for b in bins]
     if fit.config.bin_days == "month":
-        return ", ".join(_MONTHS[b - 1] for b in bins)
+        return ", ".join(MONTHS[b - 1] for b in bins)
     return ", ".join(f"bin {b}" for b in bins)
 
 
@@ -76,6 +73,9 @@ def summarize(fit: TideFit, result: TideResult, alpha: float = 0.05) -> str:
         notes.append(f"{fit.between_year_var_frac:.0%} of normal variation is whole-year shifts "
                      f"(wet/dry years), so a change affecting the whole year is hard to "
                      f"tell apart from an unusual year.")
+    if fit.extreme_values:
+        notes.append(f"Extreme historical values, to check for errors: {fit.describe_extremes()}. "
+                     f"In a short record one such value can hide a real change.")
     if fit.years_dropped:
         notes.append(f"Historical years left out: {fit.years_dropped}.")
     if fit.bins_dropped:
