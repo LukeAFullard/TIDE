@@ -5,7 +5,7 @@ how well it performs. It is written for reviewers, for technical
 appendices, and for anyone who has to explain a result to a regulator or a
 court. For how to *use* the tool, see `USER_GUIDE.md`.
 
-Version: tide_lite 0.7.0.
+Version: tide_lite 0.7.1.
 
 ---
 
@@ -80,8 +80,12 @@ original value, in a warning, in `fit.extreme_values` and in `summarize`.
 It is only a prompt to check: nothing is removed and no result changes.
 Each departure from step 6 is divided by the typical spread of its time of
 year (the geometric mean over about 5 months), less the year's median
-score, and compared with a Student-t quantile, Bonferroni-corrected over
-all values. Performance is in section 4.
+score. A value is named if this score is beyond a Student-t quantile,
+Bonferroni-corrected over all values, *and* it stands apart from the
+record's own extremes: with the scores in order of size, it lies above a
+break where one is at least 1.75 times the next, among the largest 5%.
+Without the second condition the warning came up for half to three quarters
+of real river records. Performance is in section 4.
 
 **Optional extras on the same null draws:**
 - *Sustained departure* (`run_lengths=[k]`): the largest average score over
@@ -277,25 +281,72 @@ main test is significant flagged 5–16% of normal years. Choose one in
 advance.
 
 **Warning about extreme historical values** (`tests/stress_study.py`,
-section E; 600 histories per cell, 5, 10, 20 and 40 years):
+section E; 600 simulated histories per cell, 5, 10, 20 and 40 years):
 
 | Share of records | |
 |---|---|
-| Ordinary record gets a warning: tidy data | 1%, 4%, 3%, 3% |
-| ... spread differs 5 times between months | 2%, 5%, 10%, 14% |
-| ... spread differs 10 times | 2%, 8%, 15%, 26% |
-| ... 30% of months missing | 4%, 4%, 4%, 5% |
-| ... log-normal, log SD 1, `log_additive` | 1%, 4%, 4%, 4% |
-| ... log-normal, log SD 1, default `additive` | 76%, 100%, 100%, 100% |
-| One wrong value named: 5 SD off | 14%, 41%, 60%, 72% |
-| ... 8 SD off | 58%, 96%, 100%, 100% |
-| ... 12 SD off | 94%, 100%, 100%, 100% |
+| Record without errors gets a warning: tidy data | 0%, 0%, 0%, 0% |
+| ... spread differs 5 times between months | 1%, 1%, 0%, 0% |
+| ... spread differs 10 times | 2%, 1%, 1%, 0% |
+| ... 30% of months missing | 2%, 1%, 0%, 0% |
+| ... log-normal, log SD 1, `log_additive` | 1%, 0%, 1%, 0% |
+| ... log-normal, log SD 1, default `additive` | 45%, 34%, 29%, 21% |
+| One wrong value named: 5 SD off | 13%, 24%, 24%, 21% |
+| ... 8 SD off | 54%, 85%, 90%, 92% |
+| ... 12 SD off | 92%, 99%, 100%, 100% |
 
-Strongly skewed data analysed without logs nearly always gets the warning.
-That is useful: such data also raise the false-alarm rate (above), and
-`log_additive` cures both.
+### Real river records
 
-**Earlier versions.** Versions 0.5.0 to 0.7.0 give the same main-test results.
+The same questions for real data: 4,510 records (one site, one indicator,
+at least 11 nearly complete years between 2004 and 2025) from the North
+Island files of LAWA's river water quality monitoring data. Reproduce with
+`tests/lawa_study.py`, which says where to download them.
+
+**False alarms.** Nobody knows which real years were normal. So the years of
+each record were put in random order and one was tested against others: any
+year is then as likely as any other to stand out, and about 5% should be
+flagged. In real order (the last year against those before it) some flags
+are real changes. 10 and 20 years of history; standard errors in random
+order are 0.5 points or less:
+
+| Years flagged | Main test, α = 0.05 | Whole-year test, α = 0.05 | Either, α = 0.05 | Main test, α = 0.01 |
+|---|---|---|---|---|
+| Random order, `log_additive` | 7.0%, 6.0% | 5.3%, 5.4% | 10.5%, 9.8% | 4.0%, 3.3% |
+| Random order, `additive` | 8.2%, 6.3% | 6.1%, 5.8% | 10.9%, 9.4% | 6.1%, 3.8% |
+| Real order, `log_additive` | 7.7%, 5.9% | 6.9%, 5.0% | 12.9%, 9.9% | 4.5%, 3.6% |
+| Real order, `additive` | 7.4%, 6.7% | 5.8%, 4.0% | 10.0%, 8.1% | 5.7%, 4.0% |
+
+The rates are a little above those for tidy simulated data, and lower with
+logs. As in the simulations, do not quote α = 0.01 for the main test.
+
+**Change that can be found** (300 records other than pH, `log_additive`,
+from `estimate_power`): if every month doubled, the main test would find it
+25% of the time with 10 years of history and 31% with 20; the whole-year
+test 60% and 75%. Whole-year shifts were about a fifth of the normal
+variation, so at these sites wet and dry years hide less than in the
+"moderate" simulations.
+
+**Extreme-value warning** (up to 600 records per cell, 10 and 20 years). An
+error was planted by multiplying one random month, or four:
+
+| | Record gets a warning as it is | ×100 named | ×1000 named | Four months ×1000 named |
+|---|---|---|---|---|
+| `log_additive` | 13%, 10% | 52%, 56% | 72%, 78% | 61%, 69% |
+| `additive` | 49%, 42% | 92%, 93% | 99%, 100% | 99%, 99% |
+| pH, `additive` | 10%, 6% | 100%, 100% | 100%, 100% | 100%, 100% |
+
+In the unedited data the warning named a pH of 17, −20.7 and 0 and an
+*E. coli* count of 23 million. It cannot notice a record that is wrong
+throughout: one held the code −999 for every value. With logs, an error
+that is within the record's own normal range (turbidity can vary 100-fold)
+cannot be told from a real value.
+
+Source: LAWA (Land, Air, Water Aotearoa, www.lawa.org.nz) and the regional
+and unitary councils and Earth Sciences New Zealand that supplied the data;
+published 28 October 2026, CC BY 4.0. Filtered and analysed here; the
+sources have not endorsed this analysis.
+
+**Earlier versions.** Versions 0.5.0 to 0.7.1 give the same main-test results.
 Versions 0.4.0 and 0.4.1 were close to their stated rate only when months were about equally variable; otherwise they flagged too few
 years and missed changes in quiet months (last column above). Version 0.3.0 flagged 3.4%–7.1% at a nominal 5% and
 up to 4.2% at a nominal 1%; version 0.2.0 flagged 2.7%–16.1% and up to
@@ -361,7 +412,7 @@ an ordinary wet or dry year and no test on one site can find it reliably
   hide a real change (section 4); with 40 years the effect was negligible.
   This is right if such values are part of normal, and wrong if the value
   is an error, so check the values the fit names (section 2). An error of
-  about 5 SD or less is often not named (section 4).
+  about 5 SD or less is usually not named (section 4).
 - **Skewed, heavy-tailed or coarsely rounded data.** Too many false alarms,
   most of all at α = 0.01 (section 4). Use `log_additive` for skewed
   positive data. No setting corrects coarse rounding.

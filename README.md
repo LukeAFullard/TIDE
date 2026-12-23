@@ -66,7 +66,13 @@ stated 5%**. That covers whole-year shifts, trends, monthly grab samples,
 part years and averages of several years. Months that differ 5–10 times in
 variability gave 3.0%–5.6% (`tests/stress_study.py`).
 
-Real records can be less tidy. The main cautions, from the same stress study:
+On 4,510 real river records ([LAWA](https://www.lawa.org.nz) data for New
+Zealand's North Island), with the years put in random order so that about 5%
+should be flagged, the main test flagged 6.0%–7.0% with `log_additive` and
+6.3%–8.2% without logs; the whole-year test 5.3%–5.4% and 5.8%–6.1%
+(`tests/lawa_study.py`).
+
+Real records can be less tidy than simulated ones. The main cautions:
 
 - **Strongly skewed data** analysed without logs: up to 9% flagged at a
   stated 5% (12% with only 5 years of history). Use `detrend_mode="log_additive"` for skewed positive data
@@ -76,12 +82,14 @@ Real records can be less tidy. The main cautions, from the same stress study:
 - **One extreme value in a history of about 20 years or fewer** can hide a
   real change. The fit warns and names such values; check them for errors.
 - **A modest shift of the whole year** is not what the main test is best at;
-  it looks for the most unusual month. If that is your question, decide so in
-  advance and use `whole_year=True`: with 10 years of history it found a
+  it looks for the most unusual month. If that is your question, decide so
+  in advance and use `whole_year=True`: with 10 years of history it found a
   shift of 1 SD in every month 84–88% of the time (main test 14–38%) when
   there are no wet and dry years. When there are, neither test can find a
-  modest shift. It flags 4–7% of normal years at a stated 5%, up to 10%
-  where high and low years come in runs and 9% with a weak trend.
+  modest shift. On the real river records above, a doubling of every month
+  would be found 60–75% of the time (main test 25–31%). It flags 4–7% of
+  normal years at a stated 5%, up to 10% where high and low years come in
+  runs and 9% with a weak trend.
 
 Details, assumptions and limitations are in `METHODS.md`, which also sets
 out what a reviewer or court is likely to ask about a result (section 7).
@@ -91,7 +99,7 @@ out what a reviewer or court is likely to ask about a result (section 7).
 ```
 pip install -e .                  # numpy, pandas, scipy, matplotlib
 python examples/run_example.py    # tutorial on synthetic data; writes example plots
-python -m pytest tests/ -q        # 82 checks, about 45 seconds
+python -m pytest tests/ -q        # 84 checks, about 45 seconds
 ```
 
 ## Documents
@@ -120,4 +128,5 @@ tests/
   test_monitoring.py     MonitoringSeries
   calibration_study.py   the simulation study behind METHODS.md section 4
   stress_study.py        the same for less tidy data (skew, rounding, outliers)
+  lawa_study.py          the same on real river records (download needed)
 ```

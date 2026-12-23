@@ -621,14 +621,27 @@ def _extreme_values(dev: np.ndarray, spread: np.ndarray) -> list[tuple[int, int,
     The threshold is a Student-t quantile, Bonferroni-corrected over all cells;
     its 0.8 (n-1) degrees of freedom, n being the values a month of that time
     of year has, were set by simulation so that about 5% of ordinary records
-    get a warning (tests/stress_study.py, section E)."""
+    are beyond it (tests/stress_study.py, section E).
+
+    Real records have many genuine extremes, so that limit alone named values
+    in half to three quarters of real river records. A value must therefore
+    also stand apart from the record's own extremes: with the scores in order
+    of size, it lies above a break where one score is at least 1.75 times the
+    next, among the largest 5%. Looking for a break, not only at the largest
+    score, keeps several errors in one record from hiding each other."""
     have = ~np.isnan(dev)
     score = dev / _smooth_over_year(spread)
     score = score - np.nanmedian(score, axis=1, keepdims=True)
     n_local = have.sum(axis=0)[_bins_around(dev.shape[1])].mean(axis=1)
     limit = student_t.isf(0.025 / have.sum(), 0.8 * (n_local - 1))
+    size = np.nan_to_num(np.abs(score))
+    ranked = np.sort(size[have])[::-1]
+    top = max(1, int(0.05 * len(ranked)))
+    breaks = np.flatnonzero(ranked[:top] >= 1.75 * ranked[1:top + 1])
+    if len(breaks) == 0:
+        return []
     found = [(int(y), int(b), float(score[y, b]))
-             for y, b in np.argwhere(np.nan_to_num(np.abs(score)) > limit)]
+             for y, b in np.argwhere((size > limit) & (size >= ranked[breaks[-1]]))]
     return sorted(found, key=lambda c: -abs(c[2]))
 
 
@@ -796,7 +809,7 @@ def fit_historical(df: pd.DataFrame, date_col: str, value_col: str,
             f"{fit.describe_extremes()}. Check them for errors: in a record of about 20 years "
             f"or fewer, one extreme value can hide a real change. Nothing was removed. Keep "
             f"values that are genuine."
-            + ("" if use_log else " If several are listed and the data are positive and "
+            + ("" if use_log else " If the data are positive and "
                "skewed, detrend_mode='log_additive' may suit them better."),
             UserWarning, stacklevel=2,
         )
